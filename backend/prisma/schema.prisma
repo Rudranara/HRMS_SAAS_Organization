@@ -17,3 +17,87 @@ model Organization {
 
   @@map("organizations")
 }
+
+enum EmailDeliveryStatus {
+  SENDING
+  ACCEPTED
+  FAILED
+  UNCONFIRMED
+}
+
+enum EmailVerificationStatus {
+  PENDING
+  VERIFIED
+  SUPERSEDED
+  EXPIRED
+  LOCKED
+}
+
+enum EmailVerificationPurpose {
+  SIGNUP
+  PASSWORD_RESET
+}
+
+model EmailVerificationRecipient {
+  key                 String    @id @db.Char(64)
+  windowEndsAt        DateTime?
+  sendCount           Int       @default(0)
+  failureCount        Int       @default(0)
+  nextSendAt          DateTime?
+  activeChallengeId   String?   @db.VarChar(36)
+  pendingChallengeId  String?   @db.VarChar(36)
+  pendingDeliveryId   String?   @db.VarChar(36)
+  pendingUntil        DateTime?
+  updatedAt           DateTime  @updatedAt
+  challenges          EmailVerificationChallenge[]
+
+  @@map("email_verification_recipients")
+}
+
+model EmailVerificationChallenge {
+  id                      String                   @id @default(uuid()) @db.VarChar(36)
+  recipientKey            String                   @db.Char(64)
+  recipient               EmailVerificationRecipient @relation(fields: [recipientKey], references: [key])
+  email                   String                   @db.VarChar(254)
+  purpose                 EmailVerificationPurpose @default(SIGNUP)
+  codeHash                String?                  @db.Char(64)
+  codeExpiresAt           DateTime?
+  expiresAt               DateTime
+  attemptsLeft            Int                      @default(5)
+  resendCount             Int                      @default(0)
+  deliveryStatus          EmailDeliveryStatus
+  verificationStatus      EmailVerificationStatus  @default(PENDING)
+  deliveredAt             DateTime?
+  verifiedAt              DateTime?
+  registrationHash        String?                  @unique @db.Char(64)
+  registrationExpiresAt   DateTime?
+  registrationConsumedAt  DateTime?
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+
+  @@index([recipientKey])
+  @@index([expiresAt])
+  @@map("email_verification_challenges")
+}
+
+model SignupTurnstileRedemption {
+  digest    String   @id @db.Char(64)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("signup_turnstile_redemptions")
+}
+
+model SignupPassword {
+  email                 String    @id @db.VarChar(254)
+  passwordHash          String    @db.VarChar(255)
+  firstName             String?   @db.VarChar(100)
+  lastName              String?   @db.VarChar(100)
+  phoneNumber           String?   @db.VarChar(16)
+  detailsCompletedAt    DateTime?
+  detailsTokenHash      String?   @unique @db.Char(64)
+  detailsTokenExpiresAt DateTime?
+  createdAt             DateTime  @default(now())
+
+  @@map("signup_passwords")
+}

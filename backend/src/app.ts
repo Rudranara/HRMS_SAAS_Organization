@@ -14,6 +14,7 @@ import { logger } from "./config/logger.js";
 import { apiRateLimiter } from "./middleware/rate-limit.middleware.js";
 import { notFoundMiddleware } from "./middleware/not-found.middleware.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
+import { safeRequestPath } from "./utils/request-log.js";
 
 import apiRoutes from "./routes/index.js";
 
@@ -25,6 +26,13 @@ app.disable("x-powered-by");
 app.use(
   pinoHttp({
     logger,
+    serializers: {
+      req: (request) => ({
+        id: request.id,
+        method: request.method,
+        url: safeRequestPath(request.url ?? ""),
+      }),
+    },
 
     genReqId: (_req, res) => {
       const requestId = randomUUID();
@@ -59,7 +67,7 @@ app.use(
       "Authorization",
     ],
 
-    exposedHeaders: ["X-Request-ID"],
+    exposedHeaders: ["X-Request-ID", "Retry-After", "X-Email-Delivery"],
   })
 );
 

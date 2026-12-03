@@ -8,6 +8,8 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "mail:test": "tsx src/scripts/mail-test.ts",
+    "test:email-verification": "node --experimental-test-module-mocks --test tests/email-verification.test.mjs",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate dev",

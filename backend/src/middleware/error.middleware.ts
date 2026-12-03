@@ -11,6 +11,7 @@ import { HTTP_STATUS } from "../constants/http-status.js";
 import { ApiError } from "../utils/api-error.js";
 import { sendError } from "../utils/api-response.js";
 import { logger } from "../config/logger.js";
+import { safeRequestPath } from "../utils/request-log.js";
 
 export function errorMiddleware(
   error: unknown,
@@ -24,11 +25,17 @@ export function errorMiddleware(
   }
 
   if (error instanceof ApiError) {
+    if (error.feedback) {
+      const { code, retryAfterSeconds } = error.feedback;
+      if (retryAfterSeconds !== undefined) res.setHeader("Retry-After", retryAfterSeconds);
+      logger.warn({ requestId: res.getHeader("X-Request-ID"), code, statusCode: error.statusCode, retryAfterSeconds }, "API request rejected");
+    }
     sendError(
       res,
       error.message,
       error.statusCode,
-      error.errors
+      error.errors,
+      error.feedback
     );
 
     return;
@@ -72,9 +79,10 @@ export function errorMiddleware(
 
   logger.error(
     {
-      err: error,
+      errorType: error instanceof Error ? error.name : "unknown",
+      requestId: res.getHeader("X-Request-ID"),
       method: req.method,
-      path: req.path,
+      path: safeRequestPath(req.originalUrl),
     },
     "Unhandled API error"
   );
