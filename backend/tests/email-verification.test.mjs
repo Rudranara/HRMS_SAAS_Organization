@@ -457,10 +457,30 @@ await test("completes signup and sends one welcome email to the verified address
     assert.match(welcome.html, /Hi José &amp; Alex,/);
     assert.ok(welcome.html.includes(new URL("/sign-in", process.env.FRONTEND_URL).href));
 
+    const onboarding = detailsResults.find(({ status }) => status === 204).headers.getSetCookie()
+      .find((value) => value.startsWith("hrms_workspace_onboarding="));
+    assert.match(onboarding, /Path=\/api\/v1\/onboarding.*HttpOnly/);
+    const [onboardingCookie] = onboarding.split(";");
+    const details = {
+      name: "Acme Technology", website: "https://example.com", industry: "IT & Software", teamSize: "51–100",
+      country: "in", timeZone: "Asia/Kolkata", currency: "INR",
+    };
+    const createWorkspace = (cookie, body = details) => fetch(`${base.replace(/\/signup$/, "")}/onboarding/workspace`, {
+      method: "POST", headers: { ...headers, ...(cookie && { Cookie: cookie }) }, body: JSON.stringify(body),
+    });
+    assert.equal((await createWorkspace()).status, 401);
+    assert.equal((await createWorkspace(onboardingCookie, { ...details, timeZone: "invalid" })).status, 422);
+    const workspaceResults = await Promise.all([createWorkspace(onboardingCookie), createWorkspace(onboardingCookie)]);
+    assert.deepEqual(workspaceResults.map(({ status }) => status).sort(), [200, 201]);
+    const [firstWorkspace, secondWorkspace] = await Promise.all(workspaceResults.map((response) => response.json()));
+    assert.deepEqual(firstWorkspace.data, secondWorkspace.data);
+    const workspace = await prisma.organization.findUniqueOrThrow({ where: { ownerEmail: email } });
+    for (const [field, value] of Object.entries({ ...details, country: "IN" })) assert.equal(workspace[field], value);
+
     const signedIn = await signIn(` ${email.toUpperCase()} `);
     assert.equal(signedIn.status, 200);
     assert.deepEqual(await signedIn.json(), { success: true, message: "Sign-in successful." });
-    assert.equal(signedIn.headers.get("Set-Cookie"), null);
+    assert.match(signedIn.headers.get("Set-Cookie"), /^hrms_workspace_onboarding=/);
     const signInKeys = [];
     for await (const keys of redis.scanIterator({ MATCH: `${redisPrefix}rate-limit:sign-in*:*` })) {
       signInKeys.push(...keys);
@@ -480,6 +500,7 @@ await test("completes signup and sends one welcome email to the verified address
 
   } finally {
     server.close();
+    await prisma.organization.deleteMany({ where: { ownerEmail: email } });
     await prisma.signupPassword.deleteMany({ where: { email } });
   }
 });

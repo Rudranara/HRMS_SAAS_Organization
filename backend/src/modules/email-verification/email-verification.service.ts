@@ -312,7 +312,7 @@ export async function completePasswordReset(input: unknown, password: string) {
     if (consumed.count !== 1) throw passwordResetRequired();
 
     const updated = await tx.signupPassword.updateMany({
-      where: { email, detailsCompletedAt: { not: null } }, data: { passwordHash },
+      where: { email, detailsCompletedAt: { not: null } }, data: { passwordHash, onboardingTokenHash: null, onboardingExpiresAt: null },
     });
     if (updated.count !== 1) throw passwordResetRequired();
 

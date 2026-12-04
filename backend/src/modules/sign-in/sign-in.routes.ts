@@ -7,6 +7,7 @@ import { signInAccountLimiter, signInLimiter } from "../../middleware/rate-limit
 import { ApiError } from "../../utils/api-error.js";
 import { sendSuccess } from "../../utils/api-response.js";
 import { normalizeSignupEmail } from "../signup/signup-email.js";
+import { issueOnboardingCredential, onboardingCookie, onboardingCookieOptions } from "../onboarding/onboarding-credential.js";
 
 const router = Router();
 const credentials = z.object({
@@ -25,7 +26,7 @@ router.post("/", signInLimiter, signInAccountLimiter, async (req, res) => {
   const { email, password } = credentials.parse(req.body);
   const account = await prisma.signupPassword.findUnique({
     where: { email: normalizeSignupEmail(email), detailsCompletedAt: { not: null } },
-    select: { passwordHash: true },
+    select: { email: true, passwordHash: true },
   });
 
   const matches = await verify(account?.passwordHash ?? dummyHash, password);
@@ -34,6 +35,10 @@ router.post("/", signInLimiter, signInAccountLimiter, async (req, res) => {
       undefined, { code: "SIGN_IN_INVALID_CREDENTIALS" });
   }
 
+  const onboarding = issueOnboardingCredential();
+  const updated = await prisma.signupPassword.updateMany({ where: { email: account.email, passwordHash: account.passwordHash }, data: onboarding.data });
+  if (updated.count !== 1) throw new ApiError("Please sign in again.", HTTP_STATUS.UNAUTHORIZED);
+  res.cookie(onboardingCookie, onboarding.token, { ...onboardingCookieOptions, expires: onboarding.data.onboardingExpiresAt });
   sendSuccess(res, "Sign-in successful.", undefined);
 });
 
