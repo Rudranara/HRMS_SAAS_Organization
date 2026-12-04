@@ -1,26 +1,133 @@
+import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
+import type { Request } from "express";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { RedisStore, type RedisReply } from "rate-limit-redis";
 
-import rateLimit from "express-rate-limit";
-
-import { HTTP_STATUS } from "../constants/http-status.js";
+import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
-import { sendError } from "../utils/api-response.js";
+import { HTTP_STATUS } from "../constants/http-status.js";
+import { redisKey, sendBoundedRedisCommand } from "../database/redis.js";
+import { normalizeSignupEmail } from "../modules/signup/signup-email.js";
+import { ApiError } from "../utils/api-error.js";
 
-export const apiRateLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
+const WINDOW_MS = 15 * 60_000;
+const COMMAND_TIMEOUT_MS = 1000;
+const hashKey = Buffer.from(env.EMAIL_OTP_HASH_KEY, "hex");
 
-  limit: 300,
+function rateLimitUnavailable() {
+  return new ApiError("Request limits are temporarily unavailable. Please try again.",
+    HTTP_STATUS.SERVICE_UNAVAILABLE, undefined, { code: "RATE_LIMIT_UNAVAILABLE", retryAfterSeconds: 5 });
+}
 
-  standardHeaders: "draft-8",
-  legacyHeaders: false,
+class RateLimitStore extends RedisStore {
+  private configuration!: Parameters<RedisStore["init"]>[0];
+  private initialization?: Promise<void>;
 
-  handler: (_req, res) => {
-    logger.warn({ event: "api_rate_limited", requestId: res.getHeader("X-Request-ID") }, "API rate limit reached");
-    sendError(
-      res,
-      "Too many requests. Please try again later.",
-      HTTP_STATUS.TOO_MANY_REQUESTS,
-      undefined,
-      { code: "API_RATE_LIMIT" }
-    );
-  },
-});
+  override async init(configuration: Parameters<RedisStore["init"]>[0]): Promise<void> {
+    // Express constructs limiters before the shared Redis connection opens.
+    this.configuration = configuration;
+  }
+
+  private initialize(): Promise<void> {
+    this.initialization ??= super.init(this.configuration).catch((error: unknown) => {
+      this.initialization = undefined;
+      throw error;
+    });
+    return this.initialization;
+  }
+
+  override async increment(key: string) {
+    try {
+      await this.initialize();
+      return await super.increment(key);
+    } catch {
+      throw rateLimitUnavailable();
+    }
+  }
+
+  override async get(key: string) {
+    await this.initialize();
+    return super.get(key);
+  }
+
+  override async decrement(key: string): Promise<void> {
+    // A late refund must not recreate an expired counter or make it negative.
+    await sendBoundedRedisCommand([
+      "EVAL",
+      `if redis.call('PTTL', KEYS[1]) > 0 and tonumber(redis.call('GET', KEYS[1])) > 0 then
+         return redis.call('DECR', KEYS[1])
+       end
+       return 0`,
+      "1",
+      this.prefixKey(key),
+    ], COMMAND_TIMEOUT_MS);
+  }
+}
+
+function ipIdentifier(req: Request): string {
+  const ip = req.ip ?? req.socket.remoteAddress;
+  return ip && isIP(ip) ? ipKeyGenerator(ip) : "unknown";
+}
+
+function accountIdentifier(req: Request): string | undefined {
+  const email: unknown = req.body?.email;
+  if (typeof email !== "string") return;
+
+  const normalized = normalizeSignupEmail(email);
+  if (normalized.length > 0 && normalized.length <= 254) return normalized;
+}
+
+const apiFeedback = { message: "Too many requests. Please try again later.", code: "API_RATE_LIMIT" };
+const signInFeedback = { message: "Too many sign-in attempts. Please try again later.", code: "SIGN_IN_RATE_LIMIT" };
+const resetFeedback = { message: "Too many reset requests. Please try again later.", code: "RESET_RATE_LIMIT" };
+
+function createLimiter(
+  policy: string,
+  limit: number,
+  feedback = apiFeedback,
+  { account = false, skipSuccess = false } = {}
+) {
+  return rateLimit({
+    windowMs: WINDOW_MS,
+    limit,
+    identifier: policy,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    passOnStoreError: false,
+    skipSuccessfulRequests: skipSuccess,
+    skip: (req) => account && accountIdentifier(req) === undefined,
+    keyGenerator: (req) => {
+      const identity = account ? accountIdentifier(req) ?? "" : ipIdentifier(req);
+      return createHmac("sha256", hashKey)
+        .update(`hrms:rate-limit:v1:${policy}\0`)
+        .update(identity)
+        .digest("hex");
+    },
+    store: new RateLimitStore({
+      prefix: redisKey("rate-limit", `${policy}:`),
+      sendCommand: (...args) => sendBoundedRedisCommand<RedisReply>(args, COMMAND_TIMEOUT_MS),
+    }),
+    logger: {
+      error: () => logger.error({ policy }, "Rate limiter reported an internal error"),
+      warn: () => logger.warn({ policy }, "Rate limiter reported a configuration warning"),
+    },
+    handler: (_req, res) => {
+      const retryAfterSeconds = Number(res.getHeader("Retry-After"));
+      throw new ApiError(feedback.message, HTTP_STATUS.TOO_MANY_REQUESTS, undefined, {
+        code: feedback.code,
+        retryAfterSeconds: Number.isFinite(retryAfterSeconds) ? Math.max(1, retryAfterSeconds) : WINDOW_MS / 1000,
+      });
+    },
+  });
+}
+
+export const apiRateLimiter = createLimiter("global", 300);
+export const signInLimiter = createLimiter("sign-in", 10, signInFeedback, { skipSuccess: true });
+export const signInAccountLimiter = createLimiter("sign-in-account", 20, signInFeedback, { account: true, skipSuccess: true });
+export const signupEmailLimiter = createLimiter("signup", 10);
+export const signupOtpResendLimiter = createLimiter("otp-resend", 10);
+export const signupOtpVerifyLimiter = createLimiter("otp-verify", 30);
+export const forgotPasswordLimiter = createLimiter("forgot-password", 10, resetFeedback);
+export const resetOtpVerifyLimiter = createLimiter("reset-otp-verify", 30, resetFeedback);
+export const resetPasswordLimiter = createLimiter("reset-password", 10, resetFeedback);

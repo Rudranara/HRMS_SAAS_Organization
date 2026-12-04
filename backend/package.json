@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "mail:test": "tsx src/scripts/mail-test.ts",
     "test:email-verification": "node --experimental-test-module-mocks --test tests/email-verification.test.mjs",
+    "test:redis": "node --test tests/redis.test.mjs",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate dev",
@@ -36,6 +37,8 @@
     "nodemailer": "^10.6.2",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
+    "rate-limit-redis": "^6.0.2",
+    "redis": "^5.12.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {

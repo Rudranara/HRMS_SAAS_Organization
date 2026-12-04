@@ -17,10 +17,12 @@ import { errorMiddleware } from "./middleware/error.middleware.js";
 import { safeRequestPath } from "./utils/request-log.js";
 
 import apiRoutes from "./routes/index.js";
+import healthRoutes from "./modules/health/health.routes.js";
 
 const app = express();
 
 app.disable("x-powered-by");
+app.set("trust proxy", false);
 
 // Request logging
 app.use(
@@ -67,15 +69,18 @@ app.use(
       "Authorization",
     ],
 
-    exposedHeaders: ["X-Request-ID", "Retry-After", "X-Email-Delivery"],
+    exposedHeaders: ["X-Request-ID", "Retry-After", "RateLimit", "RateLimit-Policy", "X-Email-Delivery"],
   })
 );
 
-// API rate limiting
-app.use(env.API_PREFIX, apiRateLimiter);
-
 // Response compression
 app.use(compression());
+
+// Infrastructure probes do not consume the business API rate limit.
+app.use(`${env.API_PREFIX.replace(/\/$/, "")}/health`, healthRoutes);
+
+// API rate limiting
+app.use(env.API_PREFIX, apiRateLimiter);
 
 // Request body parsing
 app.use(express.json({ limit: "1mb" }));
