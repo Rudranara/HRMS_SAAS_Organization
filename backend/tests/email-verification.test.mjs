@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { mock, test } from "node:test";
 import { hash as hashPassword, verify } from "argon2";
 import "dotenv/config";
@@ -11,6 +12,9 @@ assert.equal(process.env.NODE_ENV, "development");
 assert.ok(["127.0.0.1", "localhost"].includes(database.hostname));
 assert.equal(database.pathname, "/hrms_saas_organization");
 process.env.LOG_LEVEL = "silent";
+assert.equal(new URL(process.env.REDIS_URL).href, "redis://127.0.0.1:6380");
+const redisPrefix = `hrms:test:auth:${randomUUID()}:`;
+process.env.REDIS_KEY_PREFIX = redisPrefix;
 
 const messages = [];
 let deliver = async () => {};
@@ -37,6 +41,8 @@ const { issueSignupDetailsCredential } = await import("../dist/modules/signup/si
 const { verifySignUpTurnstile } = await import("../dist/modules/turnstile/turnstile.service.js");
 const { default: app } = await import("../dist/app.js");
 const { safeRequestPath } = await import("../dist/utils/request-log.js");
+const { connectRedis, disconnectRedis, redis } = await import("../dist/database/redis.js");
+await connectRedis();
 
 const keys = [];
 const testTokens = [];
@@ -455,6 +461,17 @@ await test("completes signup and sends one welcome email to the verified address
     assert.equal(signedIn.status, 200);
     assert.deepEqual(await signedIn.json(), { success: true, message: "Sign-in successful." });
     assert.equal(signedIn.headers.get("Set-Cookie"), null);
+    const signInKeys = [];
+    for await (const keys of redis.scanIterator({ MATCH: `${redisPrefix}rate-limit:sign-in*:*` })) {
+      signInKeys.push(...keys);
+    }
+    assert.equal(signInKeys.length, 2);
+    let hits = await redis.mGet(signInKeys);
+    for (let attempt = 0; attempt < 20 && hits.some((value) => value !== "1"); attempt++) {
+      await delay(50);
+      hits = await redis.mGet(signInKeys);
+    }
+    assert.deepEqual(hits, ["1", "1"]);
     const wrongPassword = await signIn(email, "incorrect-password");
     const unknownEmail = await signIn(newEmail());
     assert.equal(wrongPassword.status, 401);
@@ -634,4 +651,14 @@ await test("rate limits repeated sign-in attempts", async () => {
   }
 });
 
-await cleanup();
+try {
+  await cleanup();
+} finally {
+  try {
+    for await (const keys of redis.scanIterator({ MATCH: `${redisPrefix}rate-limit:*` })) {
+      if (keys.length) await redis.del(keys);
+    }
+  } finally {
+    disconnectRedis();
+  }
+}

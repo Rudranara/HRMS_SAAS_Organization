@@ -14,6 +14,7 @@ import {
 import {
   checkDatabaseConnection,
 } from "../../database/prisma.js";
+import { checkRedisConnection } from "../../database/redis.js";
 
 export function getHealth(
   _req: Request,
@@ -37,33 +38,28 @@ export async function getReadiness(
   _req: Request,
   res: Response
 ): Promise<Response> {
-  try {
-    await checkDatabaseConnection();
+  const [database, redis] = await Promise.allSettled([
+    checkDatabaseConnection(),
+    checkRedisConnection(),
+  ]);
+  const services = {
+    database: database.status === "fulfilled" ? "UP" : "DOWN",
+    redis: redis.status === "fulfilled" ? "UP" : "DOWN",
+  };
 
-    return sendSuccess(
-      res,
-      "Organization API is ready",
-      {
-        status: "READY",
-        services: {
-          database: "UP",
-        },
-        timestamp: new Date().toISOString(),
-      }
-    );
-  } catch (error) {
-    logger.error(
-      { err: error },
-      "Database readiness check failed"
-    );
-
+  if (services.database === "DOWN" || services.redis === "DOWN") {
+    logger.debug({ services }, "Readiness check failed");
     return sendError(
       res,
       "Organization API is not ready",
       HTTP_STATUS.SERVICE_UNAVAILABLE,
-      {
-        database: "DOWN",
-      }
+      services
     );
   }
+
+  return sendSuccess(res, "Organization API is ready", {
+    status: "READY",
+    services,
+    timestamp: new Date().toISOString(),
+  });
 }

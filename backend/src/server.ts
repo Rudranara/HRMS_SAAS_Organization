@@ -1,5 +1,6 @@
 
-import type { Server } from "node:http";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
 
 import app from "./app.js";
 
@@ -10,6 +11,10 @@ import {
   connectDatabase,
   disconnectDatabase,
 } from "./database/prisma.js";
+import { connectRedis, disconnectRedis } from "./database/redis.js";
+
+const HTTP_DRAIN_TIMEOUT_MS = 8000;
+const SHUTDOWN_TIMEOUT_MS = 10000;
 
 let server: Server | undefined;
 
@@ -18,19 +23,15 @@ let isShuttingDown = false;
 async function startServer(): Promise<void> {
   try {
     await connectDatabase();
+    if (isShuttingDown) return;
 
-    server = app.listen(env.PORT, env.HOST, () => {
-      logger.info(
-        {
-          application: env.APP_NAME,
-          version: env.APP_VERSION,
-          environment: env.NODE_ENV,
-          server: `http://${env.HOST}:${env.PORT}`,
-          api: `http://${env.HOST}:${env.PORT}${env.API_PREFIX}`,
-        },
-        "Organization server started successfully"
-      );
-    });
+    await connectRedis();
+    if (isShuttingDown) return;
+
+    server = createServer(app);
+    server.listen(env.PORT, env.HOST);
+    await once(server, "listening");
+    if (isShuttingDown) return;
 
     server.on("error", (error) => {
       logger.fatal(
@@ -40,6 +41,17 @@ async function startServer(): Promise<void> {
 
       void shutdown("SERVER_ERROR", 1);
     });
+
+    logger.info(
+      {
+        application: env.APP_NAME,
+        version: env.APP_VERSION,
+        environment: env.NODE_ENV,
+        server: `http://${env.HOST}:${env.PORT}`,
+        api: `http://${env.HOST}:${env.PORT}${env.API_PREFIX}`,
+      },
+      "Organization server started successfully"
+    );
   } catch (error) {
     logger.fatal(
       { err: error },
@@ -69,24 +81,34 @@ async function shutdown(
     logger.error("Graceful shutdown timed out");
 
     process.exit(1);
-  }, 10000);
+  }, SHUTDOWN_TIMEOUT_MS);
 
   timeout.unref();
 
   try {
-    if (server?.listening) {
+    if (server) {
       const activeServer = server;
+      let drainTimeout: NodeJS.Timeout | undefined;
 
-      await new Promise<void>((resolve, reject) => {
-        activeServer.close((error) => {
-          if (error) {
-            reject(error);
-            return;
-          }
+      try {
+        await new Promise<void>((resolve, reject) => {
+          drainTimeout = setTimeout(() => {
+            activeServer.closeAllConnections();
+            reject(new Error("HTTP request drain timed out"));
+          }, HTTP_DRAIN_TIMEOUT_MS);
 
-          resolve();
+          activeServer.close((error) => {
+            if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") {
+              reject(error);
+              return;
+            }
+
+            resolve();
+          });
         });
-      });
+      } finally {
+        clearTimeout(drainTimeout);
+      }
     }
   } catch (error) {
     logger.error(
@@ -94,6 +116,13 @@ async function shutdown(
       "HTTP server shutdown failed"
     );
 
+    exitCode = 1;
+  }
+
+  try {
+    disconnectRedis();
+  } catch {
+    logger.error({ service: "redis" }, "Redis disconnection failed");
     exitCode = 1;
   }
 
