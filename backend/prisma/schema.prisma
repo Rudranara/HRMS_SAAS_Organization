@@ -12,6 +12,14 @@ model Organization {
   id        String   @id @default(uuid()) @db.VarChar(36)
   name      String   @db.VarChar(150)
   slug      String   @unique @db.VarChar(100)
+  ownerEmail String? @unique @db.VarChar(254)
+  owner     SignupPassword? @relation(fields: [ownerEmail], references: [email], onDelete: SetNull)
+  website   String?  @db.VarChar(2048)
+  industry  String?  @db.VarChar(100)
+  teamSize  String?  @db.VarChar(30)
+  country   String?  @db.Char(2)
+  timeZone  String?  @db.VarChar(100)
+  currency  String?  @db.Char(3)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -97,6 +105,9 @@ model SignupPassword {
   detailsCompletedAt    DateTime?
   detailsTokenHash      String?   @unique @db.Char(64)
   detailsTokenExpiresAt DateTime?
+  onboardingTokenHash   String?   @unique @db.Char(64)
+  onboardingExpiresAt   DateTime?
+  organization         Organization?
   createdAt             DateTime  @default(now())
 
   @@map("signup_passwords")

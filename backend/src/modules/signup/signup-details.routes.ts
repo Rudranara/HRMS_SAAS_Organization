@@ -6,6 +6,7 @@ import { prisma } from "../../database/prisma.js";
 import { sendEmail } from "../../services/email.service.js";
 import { ApiError } from "../../utils/api-error.js";
 import { registrationCookieOptions } from "../email-verification/registration-credential.js";
+import { issueOnboardingCredential, onboardingCookie, onboardingCookieOptions } from "../onboarding/onboarding-credential.js";
 import { signupDetailsCookie, signupDetailsDigest } from "./signup-details-credential.js";
 import { createWelcomeEmail } from "./welcome-email.template.js";
 
@@ -31,6 +32,7 @@ router.post("/", async (req, res) => {
 
   const details = detailsRequest.parse(req.body);
   const now = new Date();
+  const onboarding = issueOnboardingCredential();
   const detailsTokenHash = signupDetailsDigest(token);
   const email = await prisma.$transaction(async (tx) => {
     const account = await tx.signupPassword.findUnique({ where: { detailsTokenHash }, select: { email: true } });
@@ -38,7 +40,7 @@ router.post("/", async (req, res) => {
 
     const saved = await tx.signupPassword.updateMany({
       where: { email: account.email, detailsTokenHash, detailsTokenExpiresAt: { gt: now }, detailsCompletedAt: null },
-      data: { ...details, detailsCompletedAt: now, detailsTokenHash: null, detailsTokenExpiresAt: null },
+      data: { ...details, ...onboarding.data, detailsCompletedAt: now, detailsTokenHash: null, detailsTokenExpiresAt: null },
     });
     if (saved.count !== 1) throw signupRequired();
     return account.email;
@@ -53,6 +55,7 @@ router.post("/", async (req, res) => {
   }
 
   res.clearCookie(signupDetailsCookie, registrationCookieOptions);
+  res.cookie(onboardingCookie, onboarding.token, { ...onboardingCookieOptions, expires: onboarding.data.onboardingExpiresAt });
   res.status(HTTP_STATUS.NO_CONTENT).end();
 });
 

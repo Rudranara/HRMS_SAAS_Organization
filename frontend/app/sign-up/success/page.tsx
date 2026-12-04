@@ -19,7 +19,7 @@ export default function SignupSuccessPage() {
         <p className="mt-2 text-sm leading-5 text-[#5f5f5f]">
           Your account is ready. Let&apos;s set up your organization and personalize your workspace.
         </p>
-        <Link href="/sign-in" className={`mt-6 ${primaryActionClass}`}>Get started</Link>
+        <Link href="/onboarding" className={`mt-6 ${primaryActionClass}`}>Get started</Link>
       </div>
     </AccountLayout>
   );

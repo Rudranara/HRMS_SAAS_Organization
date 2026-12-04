@@ -48,8 +48,10 @@ export function VerifyEmailForm() {
       const response = await postEmailVerification(path, action === "verify" ? { code } : undefined);
       if (response.status !== 204) {
         if (response.status === 410) setClosed(true);
-        const feedback = await emailVerificationError(response, failure);
-        setStatus(feedback.message);
+        const feedback = await emailVerificationError(response, failure, { includeRequestId: false });
+        setStatus(feedback.code === "EMAIL_CODE_INVALID"
+          ? "That code doesn’t match. Enter the latest 6-digit code from your email."
+          : feedback.message);
         if (feedback.retryAfterSeconds) waitBeforeRetry(feedback.retryAfterSeconds);
         return;
       }

@@ -6,6 +6,7 @@ import passwordResetRoutes from "../modules/password-reset/password-reset.routes
 import emailVerificationRoutes from "../modules/email-verification/email-verification.routes.js";
 import signupPasswordRoutes from "../modules/signup/signup-password.routes.js";
 import signupDetailsRoutes from "../modules/signup/signup-details.routes.js";
+import onboardingRoutes from "../modules/onboarding/onboarding.routes.js";
 
 const router = Router();
 
@@ -14,5 +15,6 @@ router.use("/password-reset", passwordResetRoutes);
 router.use("/signup/email", emailVerificationRoutes);
 router.use("/signup/password", signupPasswordRoutes);
 router.use("/signup/personal-details", signupDetailsRoutes);
+router.use("/onboarding", onboardingRoutes);
 
 export default router;
