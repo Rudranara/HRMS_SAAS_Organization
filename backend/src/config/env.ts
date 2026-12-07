@@ -23,6 +23,18 @@ function isRedisUrl(value: string): boolean {
   }
 }
 
+const totpKeyId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const totpKeys = z.string().transform((value, context) => {
+  let keys: unknown;
+  try { keys = JSON.parse(value); } catch { /* Report a configuration error without the input. */ }
+  const parsed = z.record(totpKeyId, z.string().regex(/^(?!0{64}$)[a-fA-F0-9]{64}$/)).safeParse(keys);
+  if (!parsed.success) {
+    context.addIssue({ code: "custom", message: "Expected a JSON object mapping TOTP key IDs to 32-byte hex keys" });
+    return z.NEVER;
+  }
+  return parsed.data;
+});
+
 const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
@@ -42,6 +54,8 @@ const envSchema = z.object({
 
   TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
   EMAIL_OTP_HASH_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/),
+  TOTP_ACTIVE_KEY_ID: z.preprocess((input) => input === "" ? undefined : input, totpKeyId.optional()),
+  TOTP_ENCRYPTION_KEYS: z.preprocess((input) => input === "" ? undefined : input, totpKeys.optional()),
 
   DATABASE_URL: z.string().startsWith("mysql://"),
 
@@ -75,6 +89,20 @@ const envSchema = z.object({
       "silent",
     ])
     .default("info"),
+}).superRefine((config, context) => {
+  const active = config.TOTP_ACTIVE_KEY_ID;
+  const keys = config.TOTP_ENCRYPTION_KEYS;
+  if (!active && !keys) return;
+  if (!active || !keys || !Object.hasOwn(keys, active)) {
+    context.addIssue({ code: "custom", path: ["TOTP_ACTIVE_KEY_ID"], message: "Set an active ID present in TOTP_ENCRYPTION_KEYS" });
+  }
+  const values = Object.values(keys ?? {}).map((key) => key.toLowerCase());
+  if (values.includes(config.EMAIL_OTP_HASH_KEY.toLowerCase()) || new Set(values).size !== values.length) {
+    context.addIssue({ code: "custom", path: ["TOTP_ENCRYPTION_KEYS"], message: "Use distinct TOTP keys separate from the email verification key" });
+  }
+  if (config.NODE_ENV === "production" && !config.FRONTEND_URL.startsWith("https://")) {
+    context.addIssue({ code: "custom", path: ["FRONTEND_URL"], message: "TOTP enrollment requires an HTTPS frontend" });
+  }
 });
 
 const result = envSchema.safeParse(process.env);

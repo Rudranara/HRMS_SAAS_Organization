@@ -49,6 +49,12 @@ app.use(
 // Security headers
 app.use(helmet());
 
+// Apply to malformed requests and rate-limit responses as well as successful enrollment responses.
+app.use(`${env.API_PREFIX.replace(/\/+$/, "")}/onboarding/totp`, (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-transform");
+  next();
+});
+
 // Cross-origin access
 app.use(
   cors({

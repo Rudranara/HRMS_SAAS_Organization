@@ -71,7 +71,7 @@ function ipIdentifier(req: Request): string {
 }
 
 function accountIdentifier(req: Request): string | undefined {
-  const email: unknown = req.body?.email;
+  const email: unknown = req.res?.locals.rateLimitAccount ?? req.body?.email;
   if (typeof email !== "string") return;
 
   const normalized = normalizeSignupEmail(email);
@@ -131,3 +131,13 @@ export const signupOtpVerifyLimiter = createLimiter("otp-verify", 30);
 export const forgotPasswordLimiter = createLimiter("forgot-password", 10, resetFeedback);
 export const resetOtpVerifyLimiter = createLimiter("reset-otp-verify", 30, resetFeedback);
 export const resetPasswordLimiter = createLimiter("reset-password", 10, resetFeedback);
+
+const totpFeedback = { message: "Too many authenticator setup requests. Please try again later.", code: "TOTP_RATE_LIMIT" };
+export const totpStatusLimiter = createLimiter("totp-status", 30, totpFeedback);
+export const totpConfirmLimiter = createLimiter("totp-confirm", 20, totpFeedback);
+export const totpConfirmAccountLimiter = createLimiter("totp-confirm-account", 10, totpFeedback, { account: true });
+export const totpSetupLimiters = {
+  start: [createLimiter("totp-start", 10, totpFeedback), createLimiter("totp-start-account", 5, totpFeedback, { account: true })],
+  restart: [createLimiter("totp-restart", 10, totpFeedback), createLimiter("totp-restart-account", 5, totpFeedback, { account: true })],
+  resume: [createLimiter("totp-resume", 20, totpFeedback), createLimiter("totp-resume-account", 10, totpFeedback, { account: true })],
+};

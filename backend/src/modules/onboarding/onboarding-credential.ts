@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { env } from "../../config/env.js";
 import { verificationDigest } from "../email-verification/verification-crypto.js";
 
+const onboardingSessionLifetimeMs = 2 * 60 * 60_000;
+
 export const onboardingCookie = "hrms_workspace_onboarding";
 export const onboardingCookieOptions = {
   httpOnly: true,
@@ -16,5 +18,5 @@ export function onboardingDigest(token: string) {
 
 export function issueOnboardingCredential() {
   const token = randomBytes(32).toString("base64url");
-  return { token, data: { onboardingTokenHash: onboardingDigest(token), onboardingExpiresAt: new Date(Date.now() + 30 * 60_000) } };
+  return { token, data: { onboardingTokenHash: onboardingDigest(token), onboardingExpiresAt: new Date(Date.now() + onboardingSessionLifetimeMs) } };
 }

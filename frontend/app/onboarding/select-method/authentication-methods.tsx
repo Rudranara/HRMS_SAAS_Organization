@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { focusClass } from "@/components/account-ui";
 
@@ -8,6 +9,7 @@ const methods = [
     name: "Authenticator app",
     description: "Generate verification codes using an authenticator app.",
     recommended: true,
+    href: "/onboarding/authenticator",
     icon: (
       <>
         <rect x="6" y="2" width="12" height="20" rx="2" />
@@ -27,14 +29,14 @@ const methods = [
 
 export function AuthenticationMethods() {
   const [status, setStatus] = useState("");
+  const methodClassName = `flex w-full cursor-pointer items-center gap-3 rounded-lg border border-[#dedede] p-3 text-left hover:bg-[#f7f7f7] ${focusClass}`;
 
   return (
     <>
       <ul className="mt-6 space-y-3">
-        {methods.map(({ name, description, recommended, icon }) => (
-          <li key={name}>
-            <button type="button" onClick={() => setStatus(`${name} setup is not available yet.`)}
-              className={`flex w-full cursor-pointer items-center gap-3 rounded-lg border border-[#dedede] p-3 text-left hover:bg-[#f7f7f7] ${focusClass}`}>
+        {methods.map(({ name, description, recommended, icon, href }) => {
+          const content = (
+            <>
               <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded bg-[#f4f4f4]">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="size-5">
                   {icon}
@@ -50,9 +52,21 @@ export function AuthenticationMethods() {
               <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0 text-[#656565]">
                 <path d="m6 4 4 4-4 4" />
               </svg>
-            </button>
-          </li>
-        ))}
+            </>
+          );
+
+          return (
+            <li key={name}>
+              {href ? (
+                <Link href={href} className={methodClassName}>{content}</Link>
+              ) : (
+                <button type="button" onClick={() => setStatus(`${name} setup is not available yet.`)} className={methodClassName}>
+                  {content}
+                </button>
+              )}
+            </li>
+          );
+        })}
       </ul>
       <p role="status" className="text-xs leading-4 text-[#5f5f5f] not-empty:mt-3">{status}</p>
     </>

@@ -32,11 +32,12 @@ export function SignInForm() {
 
     try {
       if (!apiUrl) throw new Error("API URL is missing");
+      const destination = new URLSearchParams(window.location.search).get("continue");
       const response = await fetch(`${apiUrl}/sign-in`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, ...(destination === "authenticator" && { continue: destination }) }),
         signal: AbortSignal.timeout(15_000),
       });
 
@@ -44,7 +45,11 @@ export function SignInForm() {
       if (result && typeof result === "object" && "success" in result && result.success === true) {
         setPasswordVisible(false);
         setFeedback({ message: "Sign-in successful.", success: true });
-        if (new URLSearchParams(window.location.search).get("continue") === "onboarding") {
+        if (destination === "authenticator" && "data" in result &&
+          result.data && typeof result.data === "object" && "next" in result.data && result.data.next === "authenticator") {
+          router.replace("/onboarding/authenticator");
+        }
+        if (destination === "onboarding") {
           try {
             if (Object.values(onboardingDraftKeys).every((key) => sessionStorage.getItem(key))) {
               sessionStorage.setItem(onboardingResumeKey, "ready");
