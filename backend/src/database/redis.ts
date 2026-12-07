@@ -117,7 +117,7 @@ export function disconnectRedis(): void {
   }
 }
 
-type RedisNamespace = "cache" | "session" | "rate-limit" | "lock" | "test";
+type RedisNamespace = "cache" | "session" | "rate-limit" | "lock" | "totp-enrollment" | "test";
 
 export function redisKey(namespace: RedisNamespace, id: string): string {
   return `${env.REDIS_KEY_PREFIX}${namespace}:${id}`;

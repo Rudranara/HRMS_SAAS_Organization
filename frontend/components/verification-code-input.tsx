@@ -2,7 +2,7 @@ import type { Ref } from "react";
 
 export const verificationCodeLength = 6;
 
-export function VerificationCodeInput({ id, code, onChange, describedBy, disabled, readOnly, inputRef }: {
+export function VerificationCodeInput({ id, code, onChange, describedBy, disabled, readOnly, inputRef, invalid }: {
   id: string;
   code: string;
   onChange: (code: string) => void;
@@ -10,6 +10,7 @@ export function VerificationCodeInput({ id, code, onChange, describedBy, disable
   disabled: boolean;
   readOnly: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  invalid?: boolean;
 }) {
   return (
     <>
@@ -32,6 +33,7 @@ export function VerificationCodeInput({ id, code, onChange, describedBy, disable
           autoComplete="one-time-code"
           pattern="[0-9]{6}"
           aria-describedby={describedBy}
+          aria-invalid={invalid || undefined}
           required
           disabled={disabled}
           readOnly={readOnly}

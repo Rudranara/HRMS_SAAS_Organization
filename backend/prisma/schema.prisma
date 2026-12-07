@@ -108,7 +108,20 @@ model SignupPassword {
   onboardingTokenHash   String?   @unique @db.Char(64)
   onboardingExpiresAt   DateTime?
   organization         Organization?
+  totpEnrollment       SignupTotpEnrollment?
   createdAt             DateTime  @default(now())
 
   @@map("signup_passwords")
+}
+
+model SignupTotpEnrollment {
+  id               String         @id @db.VarChar(36)
+  accountEmail     String         @unique @db.VarChar(254)
+  account          SignupPassword @relation(fields: [accountEmail], references: [email], onDelete: Cascade, onUpdate: Restrict)
+  secretEnvelope   Bytes          @db.VarBinary(128)
+  encryptionKeyId  String         @db.VarChar(64)
+  confirmedAt      DateTime       @default(now())
+  lastAcceptedStep BigInt
+
+  @@map("signup_totp_enrollments")
 }
