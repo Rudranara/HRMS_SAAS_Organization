@@ -6,14 +6,16 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { focusClass, primaryActionClass, textActionClass } from "@/components/account-ui";
 import { VerificationCodeInput, verificationCodeLength } from "@/components/verification-code-input";
+import { prepareRecoveryCodes } from "../recovery-codes/recovery-code-handoff";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
 type Setup = { enrollmentId: string; expiresAt: string; qrDataUrl: string; manualKey: string };
 type Status = { state: "not_started" | "pending" | "enrolled"; expiresAt?: string };
+type Confirmation = { state: "enrolled"; recoveryCodes: string[] };
 type Screen =
-  | { step: "loading" | "enrolled" | "redirecting" | "workspace" | "unavailable" | "restart" }
-  | { step: "scan" | "verify"; setup: Setup };
+  | { step: "loading" | "enrolled" | "redirecting" | "recovery" | "workspace" | "unavailable" | "restart" }
+  | { step: "setup"; setup: Setup };
 
 class SetupError extends Error {
   constructor(message: string, readonly code?: string, readonly retryAfterSeconds?: number) {
@@ -186,10 +188,10 @@ export function AuthenticatorSetup() {
       setScreen({ step: "enrolled" });
     } else if (status.state === "pending" && status.expiresAt) {
       const setup = await request<Setup>("/enrollment", signal, { action: "resume" });
-      if (!signal.aborted) setScreen({ step: "scan", setup });
+      if (!signal.aborted) setScreen({ step: "setup", setup });
     } else if (status.state === "not_started") {
       const setup = await request<Setup>("/enrollment", signal, { action: "start" });
-      if (!signal.aborted) setScreen({ step: "scan", setup });
+      if (!signal.aborted) setScreen({ step: "setup", setup });
     } else {
       setScreen({ step: "restart" });
     }
@@ -268,18 +270,18 @@ export function AuthenticatorSetup() {
   }, [clearInputs, setupExpiry]);
 
   useEffect(() => {
-    if (pageVisible && screen.step === "verify") codeInput.current?.focus();
     if (screen.step === "enrolled") successHeading.current?.focus();
-  }, [pageVisible, screen.step]);
+  }, [screen.step]);
 
   function submitCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (screen.step !== "verify" || code.length !== verificationCodeLength || activeRequest.current || coolingDown) return;
+    if (screen.step !== "setup" || code.length !== verificationCodeLength || activeRequest.current || coolingDown) return;
     const enrollmentId = screen.setup.enrollmentId;
     setInvalidCode(false);
     void run(async (signal) => {
+      let confirmation: Confirmation | undefined;
       try {
-        await request<Status>("/enrollment/confirm", signal, { enrollmentId, code });
+        confirmation = await request<Confirmation>("/enrollment/confirm", signal, { enrollmentId, code });
       } catch (issue) {
         if (signal.aborted) return;
         if (issue instanceof SetupError && (issue.retryAfterSeconds || (issue.code && issue.code !== "TOTP_UNAVAILABLE"))) throw issue;
@@ -288,6 +290,12 @@ export function AuthenticatorSetup() {
       }
       if (signal.aborted) return;
       clearInputs();
+      if (confirmation?.recoveryCodes?.length === 8) {
+        prepareRecoveryCodes(confirmation.recoveryCodes);
+        setScreen({ step: "recovery" });
+        router.replace("/onboarding/recovery-codes");
+        return;
+      }
       setScreen({ step: "enrolled" });
     }, handleError);
   }
@@ -298,7 +306,7 @@ export function AuthenticatorSetup() {
     setScreen({ step: "restart" });
     void run(async (signal) => {
       const setup = await request<Setup>("/enrollment", signal, { action: "restart" });
-      if (!signal.aborted) setScreen({ step: "scan", setup });
+      if (!signal.aborted) setScreen({ step: "setup", setup });
     }, handleError);
   }
 
@@ -326,10 +334,10 @@ export function AuthenticatorSetup() {
         </button>
       )}
 
-      {pageVisible && screen.step === "scan" && (
+      {pageVisible && screen.step === "setup" && (
         <>
-          <section aria-labelledby="scan-heading" className="mt-6 rounded-lg border border-[#ededed] p-4">
-            <h2 id="scan-heading" className="text-sm leading-5 font-medium">Scan the QR code</h2>
+          <section aria-labelledby="scan-heading" className="mt-6 rounded-lg border border-[#ededed] bg-[#f8f8f8] p-4">
+            <h2 id="scan-heading" className="text-sm leading-5 font-medium">1. Scan the QR code</h2>
             <p className="mt-1 text-xs leading-4 text-[#686868]">Open your authenticator app and scan this code.</p>
             <Image
               src={screen.setup.qrDataUrl}
@@ -385,30 +393,21 @@ export function AuthenticatorSetup() {
               </p>
             </div>
           </section>
-          <button type="button" onClick={() => { clearInputs(); setScreen({ step: "verify", setup: screen.setup }); }}
-            className={`mt-6 ${primaryActionClass}`}>
-            Continue
-          </button>
-        </>
-      )}
-
-      {pageVisible && screen.step === "verify" && (
-        <form onSubmit={submitCode} className="mt-6">
-          <section aria-labelledby="verify-heading" className="rounded-lg border border-[#ededed] p-4">
-            <h2 id="verify-heading" className="text-sm leading-5 font-medium">Enter your verification code</h2>
-            <p id="authenticator-code-help" className="mt-1 mb-4 text-xs leading-4 text-[#686868]">Enter the six-digit code from your authenticator app.</p>
+          <form onSubmit={submitCode} className="mt-6" aria-labelledby="verify-heading">
+            <h2 id="verify-heading" className="mb-2 text-sm leading-5 font-medium">2. Enter verification code</h2>
+            <p id="authenticator-code-help" className="sr-only">Enter the six-digit code from your authenticator app.</p>
             <VerificationCodeInput id="authenticator-code" code={code} onChange={(value) => { setCode(value); setInvalidCode(false); setError(""); }}
               disabled={false} readOnly={busy} inputRef={codeInput} invalid={invalidCode}
               describedBy="authenticator-code-help authenticator-feedback" />
-          </section>
-          <button type="submit" disabled={busy || coolingDown || code.length !== verificationCodeLength} className={`mt-6 ${primaryActionClass} disabled:opacity-60`}>
-            {busy ? "Verifying…" : "Verify code"}
-          </button>
-          <button type="button" disabled={busy} onClick={() => { clearInputs(); setError(""); setScreen({ step: "scan", setup: screen.setup }); }}
-            className={`mt-3 text-xs ${textActionClass}`}>
-            Back to QR code
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={busy || coolingDown || code.length !== verificationCodeLength}
+              className={`mt-6 ${primaryActionClass} disabled:cursor-not-allowed disabled:opacity-60`}
+            >
+              {busy ? "Verifying…" : "Verify and enable"}
+            </button>
+          </form>
+        </>
       )}
 
       {screen.step === "enrolled" && (
@@ -418,6 +417,9 @@ export function AuthenticatorSetup() {
       )}
       {screen.step === "redirecting" && (
         <p role="status" className="mt-6 text-sm text-[#565656]">Opening sign-in…</p>
+      )}
+      {screen.step === "recovery" && (
+        <p role="status" className="mt-6 text-sm text-[#565656]">Opening recovery codes…</p>
       )}
       {screen.step === "workspace" && <Link className={`mt-6 ${primaryActionClass}`} href="/onboarding">Continue workspace setup</Link>}
       {screen.step === "unavailable" && (

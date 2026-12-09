@@ -125,6 +125,13 @@ function createLimiter(
 export const apiRateLimiter = createLimiter("global", 300);
 export const signInLimiter = createLimiter("sign-in", 10, signInFeedback, { skipSuccess: true });
 export const signInAccountLimiter = createLimiter("sign-in-account", 20, signInFeedback, { account: true, skipSuccess: true });
+export const signInTotpLimiter = createLimiter("sign-in-totp", 30, signInFeedback, { skipSuccess: true });
+export const signInTotpAccountLimiter = createLimiter("sign-in-totp-account", 5, signInFeedback, { account: true, skipSuccess: true });
+export const signInEmailSendAccountLimiter = createLimiter("sign-in-email-send-account", 6, signInFeedback, { account: true });
+export const signInSmsSendLimiter = createLimiter("sign-in-sms-send", 20, signInFeedback);
+export const signInSmsRecipientLimiter = createLimiter("sign-in-sms-recipient", 8, signInFeedback, { account: true });
+export const signInSmsVerifyLimiter = createLimiter("sign-in-sms-verify", 30, signInFeedback);
+export const signInSmsVerifyAccountLimiter = createLimiter("sign-in-sms-verify-account", 10, signInFeedback, { account: true, skipSuccess: true });
 export const signupEmailLimiter = createLimiter("signup", 10);
 export const signupOtpResendLimiter = createLimiter("otp-resend", 10);
 export const signupOtpVerifyLimiter = createLimiter("otp-verify", 30);

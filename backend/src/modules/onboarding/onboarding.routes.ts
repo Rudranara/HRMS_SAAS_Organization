@@ -6,7 +6,7 @@ import { HTTP_STATUS } from "../../constants/http-status.js";
 import { prisma } from "../../database/prisma.js";
 import { ApiError } from "../../utils/api-error.js";
 import { sendSuccess } from "../../utils/api-response.js";
-import { onboardingCookie, onboardingDigest } from "./onboarding-credential.js";
+import { onboardingCookie, onboardingCookieOptions, onboardingDigest } from "./onboarding-credential.js";
 import totpEnrollmentRoutes from "./totp-enrollment.routes.js";
 
 const router = Router();
@@ -30,6 +30,42 @@ function sessionRequired() {
 router.get("/support", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   sendSuccess(res, "Workspace support options.", { url: env.MAIL_HELP_URL ?? null });
+});
+
+router.get("/profile", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const token: unknown = req.cookies[onboardingCookie];
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw sessionRequired();
+
+  const profile = await prisma.signupPassword.findUnique({
+    where: {
+      onboardingTokenHash: onboardingDigest(token),
+      onboardingExpiresAt: { gt: new Date() },
+      detailsCompletedAt: { not: null },
+    },
+    select: { firstName: true, lastName: true, email: true },
+  });
+  if (!profile) throw sessionRequired();
+
+  sendSuccess(res, "Account profile.", profile);
+});
+
+router.post("/logout", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.get("Origin") !== new URL(env.FRONTEND_URL).origin) {
+    throw new ApiError("This request origin is not allowed.", HTTP_STATUS.FORBIDDEN);
+  }
+
+  const token: unknown = req.cookies[onboardingCookie];
+  if (typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+    await prisma.signupPassword.updateMany({
+      where: { onboardingTokenHash: onboardingDigest(token) },
+      data: { onboardingTokenHash: null, onboardingExpiresAt: null },
+    });
+  }
+
+  res.clearCookie(onboardingCookie, onboardingCookieOptions);
+  sendSuccess(res, "Logged out.", null);
 });
 
 router.post("/workspace", async (req, res) => {

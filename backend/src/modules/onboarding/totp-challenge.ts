@@ -21,7 +21,7 @@ const challengeSchema = z.strictObject({
 export type TotpChallenge = z.infer<typeof challengeSchema>;
 export type StoredChallenge = { raw: string; value: TotpChallenge };
 
-export function totpBinding(purpose: "account" | "grant", value: string) {
+export function totpBinding(purpose: "account" | "grant" | "recovery-notice", value: string) {
   return createHmac("sha256", digestKey).update(`hrms:totp:${purpose}:v1\0`).update(value).digest("hex");
 }
 

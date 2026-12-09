@@ -7,9 +7,11 @@ import { sendSuccess } from "../../utils/api-response.js";
 import { onboardingCookie, onboardingCookieOptions } from "./onboarding-credential.js";
 import { totpUnavailable } from "./totp-challenge.js";
 import { confirmTotp, resolveTotpContext, resumeTotp, startTotp, totpStatus } from "./totp-enrollment.service.js";
+import { completeRecoveryCodes, recoveryNoticeReceipt } from "./totp-recovery-notice.js";
 
 const router = Router();
 const enrollmentCookie = "hrms_totp_enrollment";
+const recoveryNoticeCookie = "hrms_totp_recovery_notice";
 const totpCookieOptions = { ...onboardingCookieOptions, path: `${onboardingCookieOptions.path}/totp` };
 const frontendOrigin = new URL(env.FRONTEND_URL).origin;
 const password = z.string().min(1).max(128);
@@ -71,9 +73,19 @@ for (const action of ["start", "restart", "resume"] as const) {
 
 router.post("/enrollment/confirm", totpConfirmLimiter, totpConfirmAccountLimiter, async (req, res) => {
   const { code, enrollmentId } = confirmation.parse(req.body);
-  const result = await confirmTotp(res.locals.totpContext, req.cookies[enrollmentCookie], enrollmentId, code);
+  const context = res.locals.totpContext;
+  const result = await confirmTotp(context, req.cookies[enrollmentCookie], enrollmentId, code);
   res.clearCookie(enrollmentCookie, totpCookieOptions);
+  res.cookie(recoveryNoticeCookie, recoveryNoticeReceipt(context, enrollmentId), {
+    ...totpCookieOptions, expires: context.onboardingExpiresAt,
+  });
   sendSuccess(res, "Authenticator app added.", result);
+});
+
+router.post("/recovery-codes/complete", totpStatusLimiter, async (req, res) => {
+  z.strictObject({}).parse(req.body);
+  await completeRecoveryCodes(res.locals.totpContext, req.cookies[recoveryNoticeCookie], req.get("User-Agent"));
+  sendSuccess(res, "Recovery code setup complete.", null);
 });
 
 const handleEnrollmentError: ErrorRequestHandler = (error, _req, _res, next) => {
