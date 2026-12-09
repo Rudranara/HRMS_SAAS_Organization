@@ -24,6 +24,38 @@ process.env.TOTP_ENCRYPTION_KEYS = JSON.stringify({
   current: randomBytes(32).toString("hex"),
   previous: randomBytes(32).toString("hex"),
 });
+const digitalSmsUrl = "https://sms.digitalsms.net/api/v3/sendsms";
+const dltFixture = "Dear user, your One Time Password (OTP) for login to MyAttendance (by MAISON) is {#var#}. Please do not share this OTP with anyone. It is valid for 10 minutes.";
+const realFetch = globalThis.fetch;
+mock.method(globalThis, "fetch", (input, options) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.hostname === "sms.digitalsms.net") throw new Error("Live Digital SMS requests are disabled in tests");
+  return realFetch(input, options);
+});
+Object.assign(process.env, {
+  SMS_PROVIDER: "digitalsms",
+  SMS_API_URL: digitalSmsUrl,
+  SMS_API_TOKEN: "fixture|token",
+  SMS_SENDER_ID: "MTINPL",
+  SMS_ENTITY_ID: "1000000000000000000",
+  SMS_DLT_TEMPLATE_ID: "2000000000000000000",
+  SMS_DLT_TEMPLATE: dltFixture,
+  SMS_OTP_HASH_KEY: randomBytes(32).toString("hex"),
+  SMS_LIVE_ENABLED: "true",
+});
+const { env } = await import("../dist/config/env.js");
+const digitalSms = await import("../dist/modules/sign-in-sms/digital-sms.js");
+const mockSmsRequests = [];
+let mockSmsStatus = 202;
+mock.module(new URL("../dist/modules/sign-in-sms/digital-sms.js", import.meta.url), {
+  exports: {
+    ...digitalSms,
+    submitDigitalSms: (config, recipient, code) => digitalSms.submitDigitalSms(config, recipient, code, async (url, init) => {
+      mockSmsRequests.push({ url, ...init });
+      return new Response(mockSmsStatus === 204 ? null : "fixture response", { status: mockSmsStatus });
+    }),
+  },
+});
 
 const databaseModule = await import("../dist/database/prisma.js");
 const { prisma } = databaseModule;
@@ -42,6 +74,17 @@ const prismaWithFailure = new Proxy(prisma, {
 });
 mock.module(new URL("../dist/database/prisma.js", import.meta.url), {
   exports: { ...databaseModule, prisma: prismaWithFailure },
+});
+const emailService = await import("../dist/services/email.service.js");
+const sentMail = [];
+let recoveryNoticeFailed = false;
+mock.module(new URL("../dist/services/email.service.js", import.meta.url), {
+  exports: { ...emailService, sendEmail: async (message) => {
+    if (recoveryNoticeFailed && message.subject.startsWith("Two-factor authentication has been enabled")) {
+      throw new emailService.EmailDeliveryError("failed");
+    }
+    sentMail.push(message);
+  } },
 });
 const { redis, connectRedis, disconnectRedis } = await import("../dist/database/redis.js");
 const { default: app } = await import("../dist/app.js");
@@ -86,6 +129,7 @@ async function request(path, owner, grant, body, options = {}) {
     headers: {
       Origin: options.origin ?? origin,
       Cookie: [owner?.cookie, grant].filter(Boolean).join("; "),
+      ...(options.userAgent && { "User-Agent": options.userAgent }),
       ...(body && { "Content-Type": options.contentType ?? "application/json" }),
     },
     ...(body && { body: JSON.stringify(body) }),
@@ -174,7 +218,7 @@ test("authorization, fresh passwords, origin and JSON restrictions", async () =>
   assert.equal((await request("/enrollment", owner, null, { action: "start", password, email: "someone@example.com" })).status, 422);
 });
 
-test("resumes without rotation, binds both grants, and confirms once with a saved replay step", async () => {
+test("enrollment binds both grants, sends one notice, and issues single-use recovery codes", async () => {
   const owner = await account();
   const other = await account();
   const started = await request("/enrollment", owner, null, { action: "start" });
@@ -196,17 +240,438 @@ test("resumes without rotation, binds both grants, and confirms once with a save
   const code = await codeFor(manualKey, Math.floor(before / 1000));
   const results = await Promise.all([confirm(owner, grant, enrollmentId, code), confirm(owner, grant, enrollmentId, code)]);
   assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
-  assert.deepEqual(results.find((result) => result.status === 200).data, { state: "enrolled" });
-  assert.match(results.find((result) => result.status === 200).headers.getSetCookie()[0], /Expires=Thu, 01 Jan 1970/);
+  const confirmed = results.find((result) => result.status === 200);
+  const confirmation = confirmed.data;
+  assert.equal(confirmation.state, "enrolled");
+  assert.equal(confirmation.recoveryCodes.length, 8);
+  assert.equal(new Set(confirmation.recoveryCodes).size, 8);
+  assert.ok(confirmation.recoveryCodes.every((code) => /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){2}$/.test(code)));
+  assert.match(confirmed.headers.getSetCookie()[0], /Expires=Thu, 01 Jan 1970/);
   const enrolled = await prisma.signupTotpEnrollment.findUniqueOrThrow({ where: { accountEmail: owner.email } });
   assert.equal(enrolled.id, enrollmentId);
   assert.equal(enrolled.lastAcceptedStep, await matchedTotpStep(manualKey, code, before));
   assert.ok(!Buffer.from(enrolled.secretEnvelope).includes(Buffer.from(manualKey)));
+  assert.deepEqual(enrolled.recoveryCodeHashes, confirmation.recoveryCodes.map((code) =>
+    createHash("sha256").update(`hrms-recovery:${enrollmentId}:${code}`).digest("hex")));
   assert.deepEqual((await request("/status", owner)).data, { state: "enrolled" });
   assert.equal((await setup(owner, "restart")).code, "TOTP_ALREADY_ENROLLED");
+  await checkRecoveryNotice(owner, other, confirmed);
+  await checkRecoverySignIn(owner, confirmation.recoveryCodes, enrolled);
   await resetPassword(owner);
   assert.equal((await request("/status", owner, grant)).code, "ONBOARDING_SESSION_REQUIRED");
   assert.equal((await prisma.signupTotpEnrollment.findUniqueOrThrow({ where: { accountEmail: owner.email } })).id, enrollmentId);
+});
+
+async function checkRecoveryNotice(owner, other, confirmed) {
+  const receipt = confirmed.headers.getSetCookie().find((entry) => entry.startsWith("hrms_totp_recovery_notice="));
+  assert.match(receipt, /HttpOnly/i);
+  const recipientMail = () => sentMail.filter(({ to }) => to === owner.email);
+  assert.equal(recipientMail().length, 0);
+
+  const path = "/recovery-codes/complete";
+  const receiptCookie = receipt.split(";", 1)[0];
+  assert.equal((await request(path, owner, undefined, {})).status, 410);
+  assert.equal((await request(path, other, receiptCookie, {})).status, 410);
+  assert.equal((await request(path, owner, receiptCookie, { email: "other@example.com" })).status, 422);
+
+  recoveryNoticeFailed = true;
+  try {
+    assert.equal((await request(path, owner, receiptCookie, {})).code, "TOTP_RECOVERY_NOTICE_FAILED");
+  } finally {
+    recoveryNoticeFailed = false;
+  }
+  const complete = () => request(path, owner, receiptCookie, {}, { userAgent: "Mozilla/5.0 (Macintosh) Chrome/143.0" });
+  const responses = await Promise.all([complete(), complete()]);
+  assert.ok(responses.some(({ status }) => status === 200));
+  assert.ok(responses.every(({ status }) => status === 200 || status === 409));
+  assert.equal((await complete()).status, 200);
+  assert.equal(recipientMail().length, 1);
+  const [mail] = recipientMail();
+  assert.match(mail.subject, /^Two-factor authentication has been enabled/);
+  assert.match(mail.text, /Authentication method: Authenticator app/);
+  assert.match(mail.text, /Enabled On: .+ IST/);
+  assert.match(mail.text, /Device: Chrome on macOS/);
+  assert.match(mail.html, /cid:hrms-cloud-logo/);
+  assert.match(mail.html, /forgot-password[^>]*>Secure your account</);
+  for (const recoveryCode of confirmed.data.recoveryCodes) {
+    assert.ok(!mail.text.includes(recoveryCode) && !mail.html.includes(recoveryCode));
+  }
+}
+
+async function checkRecoverySignIn(owner, recoveryCodes, enrolled) {
+  const signInUrl = base.replace("/onboarding/totp", "/sign-in");
+  const headers = { Origin: origin, "Content-Type": "application/json" };
+  async function pendingCookie() {
+    const response = await fetch(signInUrl, {
+      method: "POST", headers, body: JSON.stringify({ email: owner.email, password }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, { next: "verify-authenticator" });
+    return response.headers.getSetCookie()[0].split(";", 1)[0];
+  }
+  const redeem = (code, cookie, requestOrigin = origin) => fetch(`${signInUrl}/totp/recovery-code`, {
+    method: "POST",
+    headers: { ...headers, Origin: requestOrigin, ...(cookie && { Cookie: cookie }) },
+    body: JSON.stringify({ code }),
+  });
+
+  const [code, unused] = recoveryCodes;
+  const first = await pendingCookie();
+  const second = await pendingCookie();
+  assert.equal((await redeem(code)).status, 401);
+  assert.equal((await redeem(code, first, "http://example.com")).status, 403);
+  const wrong = Array.from({ length: 9 }, (_, digit) => Array(3).fill(String(digit).repeat(4)).join("-"))
+    .find((candidate) => !recoveryCodes.includes(candidate));
+  const rejected = await redeem(wrong, first);
+  assert.equal(rejected.status, 422);
+  assert.equal((await rejected.json()).code, "SIGN_IN_RECOVERY_CODE_INVALID");
+
+  const responses = await Promise.all([redeem(code.toLowerCase().replaceAll("-", ""), first), redeem(code, second)]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 422]);
+  const index = responses.findIndex(({ status }) => status === 200);
+  const session = responses[index].headers.getSetCookie().find((cookie) => cookie.startsWith("hrms_workspace_onboarding="));
+  assert.ok(session);
+  const profile = await fetch(base.replace(/\/totp$/, "/profile"), { headers: { Cookie: session.split(";", 1)[0] } });
+  assert.equal((await profile.json()).data.email, owner.email);
+  assert.equal((await redeem(unused, [first, second][index])).status, 401);
+  const factor = await prisma.signupTotpEnrollment.findUniqueOrThrow({ where: { id: enrolled.id } });
+  assert.deepEqual(factor.recoveryCodeHashes, enrolled.recoveryCodeHashes.slice(1));
+  assert.equal(factor.lastAcceptedStep, enrolled.lastAcceptedStep);
+}
+
+test("password sign-in waits for the authenticator and consumes each code and challenge once", async () => {
+  const owner = await account();
+  await prisma.signupPassword.update({ where: { email: owner.email }, data: { phoneNumber: "+919876544829" } });
+  const enrollmentId = randomUUID();
+  const secret = newTotpSecret();
+  const encrypted = encryptTotpSecret(secret, { accountEmail: owner.email, enrollmentId, purpose: "confirmed" });
+  await prisma.signupTotpEnrollment.create({ data: {
+    id: enrollmentId, accountEmail: owner.email, secretEnvelope: encrypted.envelope,
+    encryptionKeyId: encrypted.keyId, lastAcceptedStep: 0n,
+  } });
+
+  const signInUrl = base.replace("/onboarding/totp", "/sign-in");
+  const headers = { Origin: origin, "Content-Type": "application/json" };
+  const signIn = () => fetch(signInUrl, {
+    method: "POST", headers, body: JSON.stringify({ email: owner.email, password, continue: "authenticator" }),
+  });
+  const verify = (cookie, code, requestOrigin = origin) => fetch(`${signInUrl}/totp`, {
+    method: "POST", headers: { ...headers, Origin: requestOrigin, ...(cookie && { Cookie: cookie }) },
+    body: JSON.stringify({ code }),
+  });
+  const pendingCookie = async () => {
+    const response = await signIn();
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, { next: "verify-authenticator" });
+    const cookies = response.headers.getSetCookie();
+    assert.equal(cookies.length, 1);
+    assert.match(cookies[0], /^hrms_sign_in_totp=.*Path=\/api\/v1\/sign-in\/totp;.*HttpOnly;/);
+    return cookies[0].split(";")[0];
+  };
+
+  const pending = await pendingCookie();
+  const challengeStatus = () => fetch(`${signInUrl}/totp`, { headers: { Cookie: pending } });
+  assert.equal((await challengeStatus()).status, 200);
+  const smsStatus = `${signInUrl}/totp/sms`;
+  assert.equal((await fetch(smsStatus)).status, 401);
+  const smsDetails = await fetch(smsStatus, { headers: { Cookie: pending } });
+  assert.equal(smsDetails.status, 200);
+  assert.equal(smsDetails.headers.get("cache-control"), "no-store");
+  assert.equal((await smsDetails.json()).data.maskedPhone, "•••••• 4829");
+  const profileUrl = base.replace(/\/totp$/, "/profile");
+  assert.equal((await fetch(profileUrl, { headers: { Cookie: pending } })).status, 401);
+  assert.deepEqual((await request("/status", owner)).data, { state: "enrolled" });
+  const timestamp = Date.now();
+  const code = await codeFor(secret, Math.floor(timestamp / 1000));
+  let wrong = "000000";
+  while (await matchedTotpStep(secret, wrong, timestamp)) wrong = String(Number(wrong) + 1).padStart(6, "0");
+  assert.equal((await verify(undefined, code)).status, 401);
+  assert.equal((await verify(pending, code, "http://example.com")).status, 403);
+  assert.equal((await verify(pending, wrong)).status, 422);
+
+  const results = await Promise.all([verify(pending, code), verify(pending, code)]);
+  const success = results.find((response) => response.status === 200);
+  assert.equal(results.filter((response) => response.status === 200).length, 1);
+  assert.deepEqual((await success.json()).data, { next: "authenticator" });
+  const signedInCookie = success.headers.getSetCookie().find((cookie) => cookie.startsWith("hrms_workspace_onboarding="));
+  assert.ok(signedInCookie);
+  const signedInSession = signedInCookie.split(";")[0];
+  const profile = await fetch(profileUrl, { headers: { Cookie: signedInSession } });
+  assert.equal(profile.headers.get("cache-control"), "no-store");
+  assert.deepEqual((await profile.json()).data, { firstName: null, lastName: null, email: owner.email });
+  const logoutUrl = base.replace(/\/totp$/, "/logout");
+  const logout = (requestOrigin) => fetch(logoutUrl, {
+    method: "POST", headers: { Origin: requestOrigin, Cookie: signedInSession },
+  });
+  assert.equal((await logout("http://example.com")).status, 403);
+  assert.equal((await fetch(profileUrl, { headers: { Cookie: signedInSession } })).status, 200);
+  const signedOut = await logout(origin);
+  assert.equal(signedOut.status, 200);
+  assert.match(signedOut.headers.getSetCookie()[0], /Expires=Thu, 01 Jan 1970/);
+  assert.equal((await fetch(profileUrl, { headers: { Cookie: signedInSession } })).status, 401);
+  assert.equal((await logout(origin)).status, 200);
+  assert.equal((await challengeStatus()).status, 401);
+  assert.equal((await verify(await pendingCookie(), code)).status, 422);
+
+  const expired = await pendingCookie();
+  const digest = createHash("sha256").update(expired.split("=")[1]).digest("hex");
+  await redis.del(`${process.env.REDIS_KEY_PREFIX}session:sign-in-totp:${digest}`);
+  assert.equal((await verify(expired, code)).status, 401);
+});
+
+test("email sign-in sends to the pending account and only the newest code can finish sign-in", async () => {
+  const owner = await account();
+  const enrollmentId = randomUUID();
+  const secret = newTotpSecret();
+  const encrypted = encryptTotpSecret(secret, { accountEmail: owner.email, enrollmentId, purpose: "confirmed" });
+  await prisma.signupTotpEnrollment.create({ data: {
+    id: enrollmentId, accountEmail: owner.email, secretEnvelope: encrypted.envelope,
+    encryptionKeyId: encrypted.keyId, lastAcceptedStep: 0n,
+  } });
+  const signInUrl = base.replace("/onboarding/totp", "/sign-in");
+  const headers = { Origin: origin, "Content-Type": "application/json" };
+  const signIn = await fetch(signInUrl, {
+    method: "POST", headers, body: JSON.stringify({ email: owner.email, password }),
+  });
+  const pending = signIn.headers.getSetCookie()[0].split(";")[0];
+  const emailRequest = (path, body, cookie = pending, requestOrigin = origin) => fetch(`${signInUrl}/totp/email/${path}`, {
+    method: "POST", headers: {
+      ...headers,
+      Origin: requestOrigin,
+      "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0.0.0 Safari/537.36",
+      ...(cookie && { Cookie: cookie }),
+    },
+    body: JSON.stringify(body),
+  });
+  const recipientMail = () => sentMail.filter(({ to }) => to === owner.email);
+  assert.equal((await emailRequest("send", { resend: false }, "")).status, 401);
+  assert.equal((await emailRequest("send", { resend: false }, pending, "http://example.com")).status, 403);
+  assert.equal(recipientMail().length, 0);
+
+  const sends = await Promise.all([emailRequest("send", { resend: false }), emailRequest("send", { resend: false })]);
+  for (const response of sends) {
+    const { data } = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(data.maskedEmail, "t••••@example.com");
+    assert.equal(response.headers.getSetCookie().length, 0);
+  }
+  assert.equal(recipientMail().length, 1);
+  const [message] = recipientMail();
+  const firstCode = message.text.match(/\b[0-9]{6}\b/)[0];
+  assert.equal(message.subject, "Your sign-in verification code | HRMS Cloud");
+  assert.match(message.html, /<h1[^>]*>Your sign-in verification code<\/h1>/);
+  assert.match(message.html, new RegExp(`>${firstCode}</p>`));
+  assert.match(message.html, /This code expires at \d{1,2}:\d{2} [AP]M IST/);
+  assert.match(message.text, /Device: Chrome on macOS/);
+  assert.match(message.text, /Approximate location: Unavailable/);
+  assert.ok(message.html.includes(`${origin}/forgot-password`));
+  assert.equal(message.inlineImages[0].cid, "hrms-cloud-logo");
+  assert.equal((await emailRequest("send", { resend: true })).status, 200);
+  assert.equal(recipientMail().length, 1);
+
+  const tokenDigest = createHash("sha256").update(pending.split("=")[1]).digest("hex");
+  const redisKey = `${process.env.REDIS_KEY_PREFIX}session:sign-in-totp:${tokenDigest}`;
+  const initialState = JSON.parse(await redis.get(redisKey));
+  assert.ok(!JSON.stringify(initialState).includes(`"${firstCode}"`));
+  initialState.emailCode.resendAt = 0;
+  await redis.set(redisKey, JSON.stringify(initialState), { KEEPTTL: true });
+  assert.equal((await emailRequest("send", { resend: true })).status, 200);
+  assert.equal(recipientMail().length, 2);
+
+  const currentCode = recipientMail()[1].text.match(/\b[0-9]{6}\b/)[0];
+  const invalid = firstCode === currentCode ? String((Number(currentCode) + 1) % 1_000_000).padStart(6, "0") : firstCode;
+  assert.equal((await emailRequest("verify", { code: invalid })).status, 422);
+  const verification = await Promise.all([
+    emailRequest("verify", { code: currentCode }),
+    emailRequest("verify", { code: currentCode }),
+  ]);
+  assert.deepEqual(verification.map((response) => response.status).sort(), [200, 401]);
+  assert.ok(verification.find((response) => response.status === 200).headers.getSetCookie()
+    .some((cookie) => cookie.startsWith("hrms_workspace_onboarding=")));
+  assert.equal((await emailRequest("verify", { code: currentCode })).status, 401);
+  assert.equal((await emailRequest("send", { resend: false })).status, 401);
+});
+
+async function smsFixture(phoneNumber) {
+  const owner = await account();
+  const enrollmentId = randomUUID();
+  const secret = newTotpSecret();
+  const encrypted = encryptTotpSecret(secret, { accountEmail: owner.email, enrollmentId, purpose: "confirmed" });
+  await prisma.signupPassword.update({ where: { email: owner.email }, data: { phoneNumber } });
+  await prisma.signupTotpEnrollment.create({ data: {
+    id: enrollmentId, accountEmail: owner.email, secretEnvelope: encrypted.envelope,
+    encryptionKeyId: encrypted.keyId, lastAcceptedStep: 0n,
+  } });
+  const signInUrl = base.replace("/onboarding/totp", "/sign-in");
+  const headers = { Origin: origin, "Content-Type": "application/json" };
+  const signIn = await fetch(signInUrl, {
+    method: "POST", headers, body: JSON.stringify({ email: owner.email, password }),
+  });
+  assert.equal(signIn.status, 200);
+  const cookie = signIn.headers.getSetCookie()[0].split(";")[0];
+  const key = `${process.env.REDIS_KEY_PREFIX}session:sign-in-totp:${createHash("sha256").update(cookie.split("=")[1]).digest("hex")}`;
+  const call = (path, body, challengeCookie = cookie) => fetch(`${signInUrl}/totp/sms${path}`, {
+    headers: { ...headers, ...(challengeCookie && { Cookie: challengeCookie }) },
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
+  });
+  return { key, call };
+}
+
+async function updateSmsFixture(key, update) {
+  const record = JSON.parse(await redis.get(key));
+  update(record.sms);
+  await redis.set(key, JSON.stringify(record), { KEEPTTL: true });
+}
+
+function smsFrom(request) {
+  const payload = JSON.parse(request.body);
+  const code = payload.message.match(/\b[0-9]{6}\b/)[0];
+  return { payload, code };
+}
+
+test("Digital SMS treats unverified responses as submission, uncertainty or failure without retries", async () => {
+  const config = digitalSms.digitalSmsConfiguration();
+  assert.ok(config);
+  for (const [response, outcome] of [
+    [new Response("opaque", { status: 202 }), "submitted"],
+    [new Response("   ", { status: 200 }), "uncertain"],
+    [new Response(null, { status: 204 }), "uncertain"],
+    [new Response('{"unknown":"fixture"}', { status: 400 }), "failed"],
+    [new Response("unknown", { status: 503 }), "uncertain"],
+  ]) {
+    let requests = 0;
+    const result = await digitalSms.submitDigitalSms(config, "919876544829", "012345", async (_url, init) => {
+      requests++;
+      assert.equal(init.redirect, "error");
+      assert.equal(init.signal.aborted, false);
+      return response;
+    });
+    assert.equal(requests, 1);
+    assert.equal(result, outcome);
+  }
+  let requests = 0;
+  assert.equal(await digitalSms.submitDigitalSms(config, "919876544829", "012345", async () => {
+    requests++;
+    throw new Error("simulated timeout");
+  }), "uncertain");
+  assert.equal(requests, 1);
+});
+
+test("Digital SMS preserves the approved MyAttendance text and substitutes a leading-zero OTP", async () => {
+  const config = digitalSms.digitalSmsConfiguration();
+  assert.ok(config);
+  const result = await digitalSms.submitDigitalSms(config, "919876544829", "012345", async (_url, init) => {
+    const { message } = JSON.parse(init.body);
+    assert.equal(message, "Dear user, your One Time Password (OTP) for login to MyAttendance (by MAISON) is 012345. Please do not share this OTP with anyone. It is valid for 10 minutes.");
+    return new Response("fixture response", { status: 202 });
+  });
+  assert.equal(result, "submitted");
+
+  env.SMS_DLT_TEMPLATE = dltFixture.replace("MyAttendance", "HRMS Cloud");
+  try {
+    const altered = digitalSms.validateDigitalSmsSettings();
+    assert.equal(altered.success, false);
+    assert.ok(altered.error.issues.some(({ path }) => path[0] === "SMS_DLT_TEMPLATE"));
+    assert.equal(digitalSms.digitalSmsConfiguration(), null);
+  } finally {
+    env.SMS_DLT_TEMPLATE = dltFixture;
+  }
+});
+
+test("SMS uses the saved Indian number, stays disabled by default and rotates codes atomically", async () => {
+  const { key, call } = await smsFixture("+919876544829");
+  const start = mockSmsRequests.length;
+  env.SMS_LIVE_ENABLED = "false";
+  try {
+    const status = await call("");
+    assert.deepEqual((await status.json()).data, {
+      maskedPhone: "•••••• 4829", enabled: false, delivery: "idle", resendAfterSeconds: 0, canVerify: false, canResend: false,
+    });
+    assert.equal((await call("/send", { resend: false })).status, 503);
+    assert.equal(mockSmsRequests.length, start);
+  } finally {
+    env.SMS_LIVE_ENABLED = "true";
+  }
+  assert.equal((await call("/send", { resend: false }, "")).status, 401);
+  assert.equal((await call("/send", { resend: false, recipient: "919999999999" })).status, 422);
+  assert.equal(mockSmsRequests.length, start);
+
+  const sends = await Promise.all([call("/send", { resend: false }), call("/send", { resend: false })]);
+  assert.ok(sends.every((response) => response.status === 200));
+  assert.equal(mockSmsRequests.length, start + 1);
+  const request = mockSmsRequests[start];
+  const { payload, code } = smsFrom(request);
+  assert.equal(request.url, digitalSmsUrl);
+  assert.equal(request.method, "POST");
+  assert.deepEqual(request.headers, { "Content-Type": "application/json", Accept: "application/json", Authorization: "Bearer fixture|token" });
+  assert.deepEqual(payload, {
+    recipient: "919876544829", sender_id: "MTINPL", entity_id: "1000000000000000000",
+    type: "transactional", dlt_template_id: "2000000000000000000", message: dltFixture.replace("{#var#}", code),
+  });
+  const status = await (await call("")).json();
+  assert.equal(status.data.delivery, "submitted");
+  assert.equal(status.data.maskedPhone, "•••••• 4829");
+  assert.equal(status.data.canVerify, true);
+  assert.ok(!JSON.stringify(status).includes(payload.recipient));
+  assert.ok(!JSON.stringify(status).includes(`"${code}"`));
+  const stored = await redis.get(key);
+  assert.ok(!stored.includes(`"${code}"`));
+  assert.ok(!stored.includes(payload.recipient));
+  const active = JSON.parse(stored).sms.active;
+  assert.match(active.digest, /^[a-f0-9]{64}$/);
+  assert.ok(active.expiresAt - Date.now() <= await redis.pTTL(key) + 100);
+
+  await call("/send", { resend: true });
+  assert.equal(mockSmsRequests.length, start + 1);
+  await updateSmsFixture(key, (sms) => { sms.resendAt = 0; });
+  const replacement = await call("/send", { resend: true });
+  assert.equal((await replacement.json()).data.delivery, "submitted");
+  const replacementCode = smsFrom(mockSmsRequests[start + 1]).code;
+  assert.notEqual(replacementCode, code);
+  assert.equal((await call("/verify", { code })).status, 422);
+  const results = await Promise.all([call("/verify", { code: replacementCode }), call("/verify", { code: replacementCode })]);
+  assert.deepEqual(results.map((response) => response.status).sort(), [200, 401]);
+  const success = results.find((response) => response.status === 200);
+  assert.ok(success.headers.getSetCookie().some((cookie) => cookie.startsWith("hrms_workspace_onboarding=")));
+  assert.equal((await call("/verify", { code: replacementCode })).status, 401);
+});
+
+test("SMS rejects unsupported destinations and enforces resend, expiry, and attempt limits", async () => {
+  const start = mockSmsRequests.length;
+  const unsupported = await smsFixture("+447700900123");
+  assert.equal((await unsupported.call("/send", { resend: false })).status, 422);
+  assert.equal(mockSmsRequests.length, start);
+
+  const { key, call } = await smsFixture("+919876544830");
+  assert.equal((await call("/send", { resend: false })).status, 200);
+  const initial = smsFrom(mockSmsRequests[start]).code;
+  await updateSmsFixture(key, (sms) => { sms.resendAt = 0; });
+  mockSmsStatus = 204;
+  try {
+    const uncertain = await call("/send", { resend: true });
+    assert.equal((await uncertain.json()).data.delivery, "uncertain");
+    assert.equal((await call("/verify", { code: smsFrom(mockSmsRequests[start + 1]).code })).status, 422);
+    assert.equal(JSON.parse(await redis.get(key)).sms.active.digest.length, 64);
+  } finally {
+    mockSmsStatus = 202;
+  }
+
+  await updateSmsFixture(key, (sms) => { sms.resendAt = 0; });
+  await call("/send", { resend: true });
+  await updateSmsFixture(key, (sms) => { sms.resendAt = 0; });
+  const exhausted = await call("/send", { resend: true });
+  assert.equal((await exhausted.json()).data.canResend, false);
+  assert.equal(mockSmsRequests.length, start + 3);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    assert.equal((await call("/verify", { code: initial })).status, attempt === 3 ? 429 : 422);
+  }
+  assert.equal((await call("/verify", { code: smsFrom(mockSmsRequests[start + 2]).code })).status, 429);
+
+  const expired = await smsFixture("+919876544831");
+  await expired.call("/send", { resend: false });
+  const expiredCode = smsFrom(mockSmsRequests.at(-1)).code;
+  await updateSmsFixture(expired.key, (sms) => { sms.active.expiresAt = 1; });
+  assert.equal((await expired.call("/verify", { code: expiredCode })).status, 422);
 });
 
 test("restart invalidates the old challenge and cannot reset the account attempt budget", async () => {

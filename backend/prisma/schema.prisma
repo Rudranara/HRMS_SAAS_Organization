@@ -115,13 +115,14 @@ model SignupPassword {
 }
 
 model SignupTotpEnrollment {
-  id               String         @id @db.VarChar(36)
-  accountEmail     String         @unique @db.VarChar(254)
-  account          SignupPassword @relation(fields: [accountEmail], references: [email], onDelete: Cascade, onUpdate: Restrict)
-  secretEnvelope   Bytes          @db.VarBinary(128)
-  encryptionKeyId  String         @db.VarChar(64)
-  confirmedAt      DateTime       @default(now())
-  lastAcceptedStep BigInt
+  id                 String         @id @db.VarChar(36)
+  accountEmail       String         @unique @db.VarChar(254)
+  account            SignupPassword @relation(fields: [accountEmail], references: [email], onDelete: Cascade, onUpdate: Restrict)
+  secretEnvelope     Bytes          @db.VarBinary(128)
+  encryptionKeyId    String         @db.VarChar(64)
+  confirmedAt        DateTime       @default(now())
+  lastAcceptedStep   BigInt
+  recoveryCodeHashes Json?
 
   @@map("signup_totp_enrollments")
 }

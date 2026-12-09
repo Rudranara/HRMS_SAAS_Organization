@@ -57,6 +57,16 @@ const envSchema = z.object({
   TOTP_ACTIVE_KEY_ID: z.preprocess((input) => input === "" ? undefined : input, totpKeyId.optional()),
   TOTP_ENCRYPTION_KEYS: z.preprocess((input) => input === "" ? undefined : input, totpKeys.optional()),
 
+  SMS_PROVIDER: z.string().optional(),
+  SMS_API_URL: z.string().optional(),
+  SMS_API_TOKEN: z.string().optional(),
+  SMS_SENDER_ID: z.string().optional(),
+  SMS_ENTITY_ID: z.string().optional(),
+  SMS_DLT_TEMPLATE_ID: z.string().optional(),
+  SMS_DLT_TEMPLATE: z.string().optional(),
+  SMS_OTP_HASH_KEY: z.string().optional(),
+  SMS_LIVE_ENABLED: z.string().optional(),
+
   DATABASE_URL: z.string().startsWith("mysql://"),
 
   REDIS_URL: z.string().refine(

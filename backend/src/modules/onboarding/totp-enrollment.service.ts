@@ -5,6 +5,7 @@ import { prisma } from "../../database/prisma.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { ApiError } from "../../utils/api-error.js";
 import { onboardingDigest } from "./onboarding-credential.js";
+import { hashRecoveryCode, recoveryCodeAlphabet } from "./recovery-code.js";
 import { changeChallenge, readChallenge, totpBinding, totpUnavailable, type StoredChallenge, type TotpChallenge } from "./totp-challenge.js";
 import { authenticatorQr, decryptTotpSecret, encryptTotpSecret, matchedTotpStep, newTotpSecret, totpConfigured } from "./totp-secret.js";
 
@@ -160,7 +161,7 @@ export async function resumeTotp(context: TotpContext, cookie: unknown) {
 
 export async function confirmTotp(context: TotpContext, cookie: unknown, enrollmentId: string, code: string) {
   let claimed: StoredChallenge | null = null;
-  await withEnrollmentAccount(context, async (tx) => {
+  const recoveryCodes = await withEnrollmentAccount(context, async (tx) => {
     if (await confirmedRecord(tx, context.email)) throw alreadyEnrolled();
     const pending = await authorizedChallenge(context, cookie);
     if (pending.value.id !== enrollmentId) throw expired();
@@ -176,13 +177,23 @@ export async function confirmTotp(context: TotpContext, cookie: unknown, enrollm
     if (current.expiresAt <= Date.now()) throw expired();
 
     const encrypted = encryptTotpSecret(secret, { accountEmail: context.email, enrollmentId, purpose: "confirmed" });
+    const codes = new Set<string>();
+    while (codes.size < 8) {
+      const characters = Array.from(randomBytes(12), (byte) => recoveryCodeAlphabet[byte & 31]).join("");
+      codes.add(`${characters.slice(0, 4)}-${characters.slice(4, 8)}-${characters.slice(8)}`);
+    }
+    const recoveryCodeHashes = Array.from(codes, (recoveryCode) => hashRecoveryCode(enrollmentId, recoveryCode));
     await tx.signupTotpEnrollment.create({
-      data: { id: enrollmentId, accountEmail: context.email, secretEnvelope: encrypted.envelope, encryptionKeyId: encrypted.keyId, lastAcceptedStep: step },
+      data: {
+        id: enrollmentId, accountEmail: context.email, secretEnvelope: encrypted.envelope,
+        encryptionKeyId: encrypted.keyId, lastAcceptedStep: step, recoveryCodeHashes,
+      },
     });
+    return Array.from(codes);
   });
 
   // The database uniqueness constraint remains authoritative even if deletion or delivery fails.
   try { await changeChallenge(context.accountBinding, claimed, null); }
   catch { logger.warn({ event: "totp_pending_cleanup_failed" }, "Confirmed authenticator pending cleanup did not finish"); }
-  return { state: "enrolled" as const };
+  return { state: "enrolled" as const, recoveryCodes };
 }

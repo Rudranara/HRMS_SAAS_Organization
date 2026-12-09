@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { QuickAccountOptions } from "@/components/account-providers";
 import { AccountCheckbox, EmailIcon, fieldClass, focusClass, inputClass, primaryActionClass, SignInDivider, textActionClass } from "@/components/account-ui";
-import { onboardingDraftKeys, onboardingResumeKey, onboardingResumePath } from "../onboarding/onboarding-draft";
+import { getSignInNext, resumeSignIn, signInVerificationPath } from "../sign-in-flow";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const signInFieldClass = `${fieldClass} max-md:h-12 max-md:rounded-lg`;
@@ -22,7 +22,8 @@ export function SignInForm() {
     event.preventDefault();
     if (requestInProgress.current) return;
 
-    const fields = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
     const email = String(fields.get("email") ?? "").trim();
     const password = String(fields.get("password") ?? "");
     requestInProgress.current = true;
@@ -37,27 +38,26 @@ export function SignInForm() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, ...(destination === "authenticator" && { continue: destination }) }),
+        body: JSON.stringify({ email, password, ...((destination === "authenticator" || destination === "onboarding") && { continue: destination }) }),
         signal: AbortSignal.timeout(15_000),
       });
 
       const result: unknown = response.ok ? await response.json().catch(() => null) : null;
       if (result && typeof result === "object" && "success" in result && result.success === true) {
         setPasswordVisible(false);
-        setFeedback({ message: "Sign-in successful.", success: true });
-        if (destination === "authenticator" && "data" in result &&
-          result.data && typeof result.data === "object" && "next" in result.data && result.data.next === "authenticator") {
-          router.replace("/onboarding/authenticator");
+        const next = getSignInNext(result);
+        if (next === "verify-authenticator") {
+          const passwordInput = form.querySelector<HTMLInputElement>("#sign-in-password");
+          if (passwordInput) passwordInput.value = "";
+          router.replace(signInVerificationPath);
+          return;
         }
-        if (destination === "onboarding") {
-          try {
-            if (Object.values(onboardingDraftKeys).every((key) => sessionStorage.getItem(key))) {
-              sessionStorage.setItem(onboardingResumeKey, "ready");
-              router.replace(onboardingResumePath);
-            }
-          } catch {
-            setStatus("Sign-in succeeded, but the browser couldn’t restore your onboarding details.");
-          }
+        setFeedback({ message: "Sign-in successful.", success: true });
+        try {
+          const path = resumeSignIn(next);
+          if (path) router.replace(path);
+        } catch {
+          setStatus("Sign-in succeeded, but the browser couldn’t restore your onboarding details.");
         }
       } else {
         const message = response.status === 401 || response.status === 422
@@ -102,14 +102,15 @@ export function SignInForm() {
               <rect x="4" y="10" width="16" height="11" rx="2" />
               <path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2" />
             </svg>
-            <input id="sign-in-password" name="password" type={passwordVisible ? "text" : "password"} autoComplete="current-password" placeholder="Enter your password" maxLength={128} required readOnly={pending} onChange={() => setFeedback(null)} className={inputClass} />
+            <input id="sign-in-password" name="password" type={passwordVisible ? "text" : "password"} autoComplete="current-password" placeholder="Enter your password" maxLength={128} required readOnly={pending} onChange={() => setFeedback(null)} className={`${inputClass} [&::-ms-reveal]:hidden`} />
             <button
               type="button"
               aria-label={passwordVisible ? "Hide password" : "Show password"}
-              onClick={() => setPasswordVisible(!passwordVisible)}
-              className="grid h-full w-10 shrink-0 cursor-pointer place-items-center rounded-r-md text-[#575757] hover:text-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#007861] max-md:w-12"
+              aria-controls="sign-in-password"
+              onClick={() => setPasswordVisible((visible) => !visible)}
+              className="grid h-full w-11 shrink-0 cursor-pointer touch-manipulation place-items-center rounded-r-md text-[#575757] hover:text-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#007861] max-md:w-12"
             >
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none size-4">
                 <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
                 <circle cx="12" cy="12" r="3" />
                 {passwordVisible && <path d="m3 3 18 18" />}
