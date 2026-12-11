@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AccountFooter } from "@/components/account-footer";
 import { AccountLayout } from "@/components/account-layout";
-import { focusClass, textActionClass } from "@/components/account-ui";
+import { focusClass } from "@/components/account-ui";
 import { VerificationMethods } from "./verification-methods";
 
 export const metadata: Metadata = {
@@ -31,10 +31,6 @@ export default function VerificationMethodsPage() {
           Select how you&apos;d like to verify your identity to continue signing in.
         </p>
         <VerificationMethods />
-        <p className="mt-6 text-center text-xs leading-4 text-[#5f5f5f]">
-          Can&apos;t access any of these methods?{" "}
-          <Link href="/forgot-password" className={`font-medium ${textActionClass}`}>Recover your account</Link>
-        </p>
       </div>
     </AccountLayout>
   );

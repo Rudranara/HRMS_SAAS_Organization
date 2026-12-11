@@ -9,14 +9,14 @@ import { issueOnboardingCredential, onboardingCookieOptions } from "../onboardin
 import { hashRecoveryCode } from "../onboarding/recovery-code.js";
 import { decryptTotpSecret, matchedTotpStep, totpConfigured } from "../onboarding/totp-secret.js";
 
-export const signInDestination = z.enum(["authenticator", "onboarding"]).optional();
+export const signInDestination = z.enum(["authenticator", "onboarding", "passkey"]).optional();
 export type SignInDestination = z.infer<typeof signInDestination>;
 
 const challengeLifetime = 5 * 60_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const challengeSchema = z.object({
   email: z.email(),
-  enrollmentId: z.uuid(),
+  enrollmentId: z.uuid().optional(),
   passwordBinding: z.string().regex(/^[a-f0-9]{64}$/),
   next: signInDestination,
 });
@@ -81,16 +81,18 @@ export async function beginSignIn(email: string, passwordHash: string, next: Sig
     const account = await lockAccount(tx, email);
     if (!account || account.passwordHash !== passwordHash) throw challengeRequired();
     const factor = await tx.signupTotpEnrollment.findUnique({ where: { accountEmail: email }, select: { id: true } });
-    if (!factor) return { onboarding: await issueCredential(tx, email) };
-    if (!totpConfigured()) throw unavailable();
-    return { challenge: { email, enrollmentId: factor.id, passwordBinding: passwordBinding(passwordHash), next } };
+    const passkey = await tx.passkeyCredential.findFirst({ where: { accountEmail: email }, select: { credentialId: true } });
+    if (!factor && !passkey) return { onboarding: await issueCredential(tx, email) };
+    const enrollmentId = totpConfigured() ? factor?.id : undefined;
+    if (!enrollmentId && !passkey) throw unavailable();
+    return { challenge: { email, enrollmentId, passwordBinding: passwordBinding(passwordHash), next } };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
   if (!result.challenge) return { onboarding: result.onboarding };
   const token = randomBytes(32).toString("base64url");
   const key = challengeKey(token);
   await redisCommand(["SET", key, JSON.stringify(result.challenge), "PX", String(challengeLifetime)]);
-  return { pending: { token, maxAge: challengeLifetime } };
+  return { pending: { token, maxAge: challengeLifetime, passkeyOnly: !result.challenge.enrollmentId } };
 }
 
 export async function readSignInTotp(cookie: unknown) {
@@ -126,22 +128,55 @@ type SignInFactor = {
   lastAcceptedStep: bigint;
 };
 
-export function withSignInFactor(
+export function withCurrentSignInAccount<T>(
   { challenge }: PendingSignIn,
-  verify: (tx: Prisma.TransactionClient, factor: SignInFactor) => Promise<void>,
+  operation: (tx: Prisma.TransactionClient) => Promise<T>,
 ) {
   return prisma.$transaction(async (tx) => {
     const account = await lockAccount(tx, challenge.email);
     if (!account || passwordBinding(account.passwordHash) !== challenge.passwordBinding) throw challengeRequired();
+    return operation(tx);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 8000 });
+}
+
+export function requireLegacySignInMethod(pending: PendingSignIn) {
+  if (!pending.challenge.enrollmentId) {
+    throw new ApiError("Use a registered passkey to continue signing in.", 403, undefined, {
+      code: "SIGN_IN_PASSKEY_REQUIRED",
+    });
+  }
+}
+
+export function withCurrentSignInFactor<T>(
+  pending: PendingSignIn,
+  operation: (tx: Prisma.TransactionClient, factor: SignInFactor) => Promise<T>,
+) {
+  requireLegacySignInMethod(pending);
+  const { challenge } = pending;
+  return withCurrentSignInAccount(pending, async (tx) => {
     const factor = await tx.signupTotpEnrollment.findUnique({
       where: { accountEmail: challenge.email },
       select: { id: true, secretEnvelope: true, encryptionKeyId: true, lastAcceptedStep: true },
     });
     if (!factor || factor.id !== challenge.enrollmentId) throw challengeRequired();
 
+    return operation(tx, factor);
+  });
+}
+
+export async function finishVerifiedSignIn(tx: Prisma.TransactionClient, pending: PendingSignIn) {
+  const { email, next } = pending.challenge;
+  return { onboarding: await issueCredential(tx, email), next };
+}
+
+export function withSignInFactor(
+  pending: PendingSignIn,
+  verify: (tx: Prisma.TransactionClient, factor: SignInFactor) => Promise<void>,
+) {
+  return withCurrentSignInFactor(pending, async (tx, factor) => {
     await verify(tx, factor);
-    return { onboarding: await issueCredential(tx, challenge.email), next: challenge.next };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 8000 });
+    return finishVerifiedSignIn(tx, pending);
+  });
 }
 
 async function consumeChallenge(pending: PendingSignIn) {

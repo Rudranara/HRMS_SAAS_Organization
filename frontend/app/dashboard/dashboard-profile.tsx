@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { focusClass, textActionClass } from "@/components/account-ui";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
@@ -12,12 +12,10 @@ type ProfileState =
   | { status: "loading" | "signed-out" | "unavailable" }
   | { status: "loaded"; account: Profile };
 
-export function DashboardProfile() {
-  const router = useRouter();
+const ProfileContext = createContext<Profile | null>(null);
+
+export function DashboardGate({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<ProfileState>({ status: apiUrl ? "loading" : "unavailable" });
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [logoutError, setLogoutError] = useState("");
-  const logoutDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     if (!apiUrl) return;
@@ -46,6 +44,27 @@ export function DashboardProfile() {
     return () => controller.abort();
   }, []);
 
+  if (profile.status === "loaded") {
+    return <ProfileContext.Provider value={profile.account}>{children}</ProfileContext.Provider>;
+  }
+  return (
+    <main className="grid min-h-dvh place-content-center bg-[#f7f8f8] text-[#2d2e2e]">
+      {profile.status === "signed-out" ? (
+        <Link href="/sign-in" className={textActionClass}>Sign in to view your dashboard</Link>
+      ) : (
+        <p role="status">{profile.status === "loading" ? "Loading your dashboard…" : "Dashboard is temporarily unavailable."}</p>
+      )}
+    </main>
+  );
+}
+
+export function DashboardProfile() {
+  const router = useRouter();
+  const account = useContext(ProfileContext);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const logoutDialog = useRef<HTMLDialogElement>(null);
+
   async function logOut() {
     if (!apiUrl || loggingOut) return;
     setLoggingOut(true);
@@ -60,7 +79,6 @@ export function DashboardProfile() {
       if (!response.ok) throw new Error("Logout failed");
 
       logoutDialog.current?.close();
-      setProfile({ status: "signed-out" });
       router.replace("/sign-in");
     } catch {
       setLogoutError("Couldn’t log out. Try again.");
@@ -69,7 +87,6 @@ export function DashboardProfile() {
     }
   }
 
-  const account = profile.status === "loaded" ? profile.account : undefined;
   const names = [account?.firstName?.trim(), account?.lastName?.trim()].filter(Boolean);
   const name = names.join(" ") || account?.email || "Profile";
   const initials = (names.length ? names.map((part) => Array.from(part ?? "")[0]).join("") : account?.email.charAt(0))?.toUpperCase();
@@ -119,11 +136,7 @@ export function DashboardProfile() {
                 </button>
               </div>
             </>
-          ) : profile.status === "signed-out" ? (
-            <Link href="/sign-in" className={textActionClass}>Sign in to view your profile</Link>
-          ) : (
-            <p role="status" className="text-[#565656]">{profile.status === "loading" ? "Loading your profile…" : "Profile is temporarily unavailable."}</p>
-          )}
+          ) : null}
         </div>
       </details>
       <dialog

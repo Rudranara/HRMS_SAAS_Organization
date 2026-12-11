@@ -5,7 +5,7 @@ import { env } from "../../config/env.js";
 import { HTTP_STATUS } from "../../constants/http-status.js";
 import { prisma } from "../../database/prisma.js";
 import {
-  signInAccountLimiter, signInEmailSendAccountLimiter, signInLimiter,
+  passkeySignInLimiters, signInAccountLimiter, signInEmailSendAccountLimiter, signInLimiter,
   signInSmsRecipientLimiter, signInSmsSendLimiter, signInSmsVerifyAccountLimiter, signInSmsVerifyLimiter,
   signInTotpAccountLimiter, signInTotpLimiter,
 } from "../../middleware/rate-limit.middleware.js";
@@ -13,15 +13,19 @@ import { ApiError } from "../../utils/api-error.js";
 import { sendSuccess } from "../../utils/api-response.js";
 import { normalizeSignupEmail } from "../signup/signup-email.js";
 import { issueOnboardingCredential, onboardingCookie, onboardingCookieOptions } from "../onboarding/onboarding-credential.js";
+import { setPasskeyEnrollmentGrant } from "../onboarding/passkey-enrollment-grant.js";
 import { recoveryCodeAlphabet } from "../onboarding/recovery-code.js";
 import {
-  beginSignIn, confirmSignInRecoveryCode, confirmSignInTotp, readSignInTotp, signInDestination, signInTotpCookie,
+  beginSignIn, confirmSignInRecoveryCode, confirmSignInTotp, readSignInTotp, requireLegacySignInMethod, signInDestination, signInTotpCookie,
   signInTotpCookieOptions, type SignInDestination,
 } from "./sign-in-totp.js";
 
 import { confirmSignInEmail, sendSignInEmailCode } from "./sign-in-email.js";
 
 import { confirmSmsSignIn, getSmsAccountPhone, getSmsSignInStatus, sendSmsSignInCode } from "../sign-in-sms/sign-in-sms.service.js";
+
+import { authenticationAssertion, requirePasskeyOrigin } from "../passkey/webauthn.js";
+import { confirmSignInPasskey, passkeyAuthenticationOptions } from "./sign-in-passkey.js";
 
 const router = Router();
 const credentials = z.object({
@@ -48,7 +52,13 @@ function requireJson(req: Request, requireOrigin: boolean) {
   }
 }
 
-function completeSignIn(res: Response, onboarding: ReturnType<typeof issueOnboardingCredential>, next: SignInDestination) {
+async function completeSignIn(
+  res: Response, onboarding: ReturnType<typeof issueOnboardingCredential>, next: SignInDestination,
+  proof?: "primary" | "factor",
+) {
+  if (proof && (next === "passkey" || (proof === "primary" && next === "onboarding"))) {
+    await setPasskeyEnrollmentGrant(res, onboarding, proof);
+  }
   res.cookie(onboardingCookie, onboarding.token, { ...onboardingCookieOptions, expires: onboarding.data.onboardingExpiresAt });
   sendSuccess(res, "Sign-in successful.", next ? { next } : undefined);
 }
@@ -74,15 +84,17 @@ router.post("/", signInLimiter, signInAccountLimiter, async (req, res) => {
   const result = await beginSignIn(account.email, account.passwordHash, destination);
   if (result.pending) {
     res.cookie(signInTotpCookie, result.pending.token, { ...signInTotpCookieOptions, maxAge: result.pending.maxAge });
-    sendSuccess(res, "Authenticator verification required.", { next: "verify-authenticator" });
+    sendSuccess(res, "Second-factor verification required.", {
+      next: result.pending.passkeyOnly ? "verify-passkey" : "verify-authenticator",
+    });
     return;
   }
-  completeSignIn(res, result.onboarding, destination);
+  await completeSignIn(res, result.onboarding, destination, "primary");
 });
 
 router.get("/totp", async (req, res) => {
-  await readSignInTotp(req.cookies[signInTotpCookie]);
-  sendSuccess(res, "Authenticator verification required.", null);
+  const { challenge } = await readSignInTotp(req.cookies[signInTotpCookie]);
+  sendSuccess(res, "Second-factor verification required.", { passkeyOnly: !challenge.enrollmentId });
 });
 
 const loadSignInChallenge: RequestHandler = async (req, res, next) => {
@@ -93,35 +105,58 @@ const loadSignInChallenge: RequestHandler = async (req, res, next) => {
   next();
 };
 
-router.post("/totp", signInTotpLimiter, loadSignInChallenge, signInTotpAccountLimiter, async (req, res) => {
+const requireLegacyMethod: RequestHandler = (_req, res, next) => {
+  requireLegacySignInMethod(res.locals.signInTotp);
+  next();
+};
+
+router.post("/totp", signInTotpLimiter, loadSignInChallenge, requireLegacyMethod, signInTotpAccountLimiter, async (req, res) => {
   const { code } = confirmation.parse(req.body);
   const result = await confirmSignInTotp(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  completeSignIn(res, result.onboarding, result.next);
+  await completeSignIn(res, result.onboarding, result.next, "factor");
 });
 
-router.post("/totp/recovery-code", signInTotpLimiter, loadSignInChallenge, signInTotpAccountLimiter, async (req, res) => {
+router.post("/totp/passkey/options", passkeySignInLimiters.optionsIp, loadSignInChallenge,
+  passkeySignInLimiters.optionsAccount, async (req, res) => {
+    requirePasskeyOrigin(req);
+    z.strictObject({}).parse(req.body);
+    const options = await passkeyAuthenticationOptions(res.locals.signInTotp);
+    sendSuccess(res, "Passkey authentication options.", options);
+  });
+
+router.post("/totp/passkey/verify", passkeySignInLimiters.verifyIp, loadSignInChallenge,
+  passkeySignInLimiters.verifyAccount, async (req, res) => {
+    requirePasskeyOrigin(req);
+    const { ceremonyId, response } = authenticationAssertion.parse(req.body);
+    const result = await confirmSignInPasskey(res.locals.signInTotp, ceremonyId, response);
+    res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
+    await completeSignIn(res, result.onboarding, result.next, "factor");
+  });
+
+router.post("/totp/recovery-code", signInTotpLimiter, loadSignInChallenge, requireLegacyMethod, signInTotpAccountLimiter, async (req, res) => {
   const { code } = recoveryConfirmation.parse(req.body);
   const result = await confirmSignInRecoveryCode(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  completeSignIn(res, result.onboarding, undefined);
+  await completeSignIn(res, result.onboarding, undefined);
 });
 
-router.post("/totp/email/send", signInTotpLimiter, loadSignInChallenge, signInEmailSendAccountLimiter, async (req, res) => {
+router.post("/totp/email/send", signInTotpLimiter, loadSignInChallenge, requireLegacyMethod, signInEmailSendAccountLimiter, async (req, res) => {
   const { resend } = codeRequest.parse(req.body);
   const result = await sendSignInEmailCode(res.locals.signInTotp, resend, req.get("user-agent"));
   sendSuccess(res, "Email verification status.", { ...result, serverTime: Date.now() });
 });
 
-router.post("/totp/email/verify", signInTotpLimiter, loadSignInChallenge, signInTotpAccountLimiter, async (req, res) => {
+router.post("/totp/email/verify", signInTotpLimiter, loadSignInChallenge, requireLegacyMethod, signInTotpAccountLimiter, async (req, res) => {
   const { code } = confirmation.parse(req.body);
   const result = await confirmSignInEmail(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  completeSignIn(res, result.onboarding, result.next);
+  await completeSignIn(res, result.onboarding, result.next);
 });
 
 router.get("/totp/sms", async (req, res) => {
   const pending = await readSignInTotp(req.cookies[signInTotpCookie]);
+  requireLegacySignInMethod(pending);
   sendSuccess(res, "SMS verification status.", await getSmsSignInStatus(pending));
 });
 
@@ -132,17 +167,17 @@ const loadSmsRecipient: RequestHandler = async (_req, res, next) => {
   next();
 };
 
-router.post("/totp/sms/send", signInSmsSendLimiter, loadSignInChallenge, loadSmsRecipient, signInSmsRecipientLimiter, async (req, res) => {
+router.post("/totp/sms/send", signInSmsSendLimiter, loadSignInChallenge, requireLegacyMethod, loadSmsRecipient, signInSmsRecipientLimiter, async (req, res) => {
   const { resend } = codeRequest.parse(req.body);
   const result = await sendSmsSignInCode(res.locals.signInTotp, res.locals.smsPhone, resend);
   sendSuccess(res, "SMS verification status.", result);
 });
 
-router.post("/totp/sms/verify", signInSmsVerifyLimiter, loadSignInChallenge, signInSmsVerifyAccountLimiter, async (req, res) => {
+router.post("/totp/sms/verify", signInSmsVerifyLimiter, loadSignInChallenge, requireLegacyMethod, signInSmsVerifyAccountLimiter, async (req, res) => {
   const { code } = confirmation.parse(req.body);
   const result = await confirmSmsSignIn(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  completeSignIn(res, result.onboarding, result.next);
+  await completeSignIn(res, result.onboarding, result.next);
 });
 
 export default router;

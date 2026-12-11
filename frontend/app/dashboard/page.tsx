@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { focusClass } from "@/components/account-ui";
-import { DashboardProfile } from "./dashboard-profile";
+import { DashboardGate, DashboardProfile } from "./dashboard-profile";
 
 export const metadata: Metadata = {
   title: "Dashboard | HRMS Cloud",
@@ -9,6 +9,7 @@ export const metadata: Metadata = {
 
 export default function DashboardPage() {
   return (
+    <DashboardGate>
     <div className="flex min-h-dvh flex-col bg-[#f7f8f8] text-[#2d2e2e]">
       <header className="flex min-h-16 items-center justify-between gap-3 border-b border-[#e5e7e6] bg-white px-5 sm:px-8">
         <Link href="/dashboard" className={`rounded-sm text-xl font-semibold tracking-tight ${focusClass}`}>
@@ -35,5 +36,6 @@ export default function DashboardPage() {
         </main>
       </div>
     </div>
+    </DashboardGate>
   );
 }

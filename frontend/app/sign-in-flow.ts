@@ -10,6 +10,7 @@ export function getSignInNext(result: unknown) {
 }
 
 export function resumeSignIn(next: unknown) {
+  if (next === "passkey") return "/onboarding/passkey";
   if (next === "authenticator") return "/onboarding/authenticator";
   if (next === "onboarding" && Object.values(onboardingDraftKeys).every((key) => sessionStorage.getItem(key))) {
     sessionStorage.setItem(onboardingResumeKey, "ready");

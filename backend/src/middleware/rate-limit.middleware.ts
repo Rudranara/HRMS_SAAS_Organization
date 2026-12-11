@@ -125,6 +125,16 @@ function createLimiter(
 export const apiRateLimiter = createLimiter("global", 300);
 export const signInLimiter = createLimiter("sign-in", 10, signInFeedback, { skipSuccess: true });
 export const signInAccountLimiter = createLimiter("sign-in-account", 20, signInFeedback, { account: true, skipSuccess: true });
+export const passkeySignInLimiters = {
+  optionsIp: createLimiter("sign-in-passkey-options", 30, signInFeedback),
+  optionsAccount: createLimiter("sign-in-passkey-options-account", 10, signInFeedback, { account: true }),
+  verifyIp: createLimiter("sign-in-passkey-verify", 30, signInFeedback),
+  verifyAccount: createLimiter("sign-in-passkey-verify-account", 10, signInFeedback, { account: true }),
+};
+export const passkeyEnrollmentLimiters = {
+  ip: createLimiter("passkey-enrollment", 30, signInFeedback),
+  account: createLimiter("passkey-enrollment-account", 10, signInFeedback, { account: true }),
+};
 export const signInTotpLimiter = createLimiter("sign-in-totp", 30, signInFeedback, { skipSuccess: true });
 export const signInTotpAccountLimiter = createLimiter("sign-in-totp-account", 5, signInFeedback, { account: true, skipSuccess: true });
 export const signInEmailSendAccountLimiter = createLimiter("sign-in-email-send-account", 6, signInFeedback, { account: true });

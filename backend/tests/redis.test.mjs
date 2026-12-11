@@ -8,10 +8,10 @@ import { test } from "node:test";
 import "dotenv/config";
 
 const host = "127.0.0.1";
-const redisPort = 6380;
+const redisPort = 36379;
 assert.equal(new URL(process.env.REDIS_URL).href, `redis://${host}:${redisPort}`);
 const databaseUrl = new URL(process.env.DATABASE_URL);
-assert.ok(["localhost", host].includes(databaseUrl.hostname));
+assert.equal(databaseUrl.host, `${host}:33317`, "Run against disposable MariaDB");
 assert.equal(databaseUrl.pathname, "/hrms_saas_organization");
 
 async function listen(server) {
