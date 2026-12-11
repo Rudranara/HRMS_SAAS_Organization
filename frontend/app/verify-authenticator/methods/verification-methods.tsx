@@ -1,5 +1,9 @@
+"use client";
+
 import Link from "next/link";
-import { focusClass } from "@/components/account-ui";
+import { useEffect, useState } from "react";
+import { focusClass, textActionClass } from "@/components/account-ui";
+import { passkeyFeedback, passkeyRequest } from "../../passkey-request";
 
 const methods = [
   {
@@ -35,11 +39,30 @@ const methods = [
 ];
 
 export function VerificationMethods() {
+  const [availability, setAvailability] = useState<"checking" | "all" | "passkey">("checking");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const request = new AbortController();
+    void passkeyRequest<{ data: { passkeyOnly: boolean } }>("/sign-in/totp", request.signal).then(({ data }) => {
+      if (!request.signal.aborted) setAvailability(data.passkeyOnly ? "passkey" : "all");
+    }).catch((problem: unknown) => {
+      if (!request.signal.aborted) setError(passkeyFeedback(problem));
+    });
+    return () => request.abort();
+  }, []);
+
+  if (availability === "checking") {
+    return <p className="mt-6 text-sm" role="status">{error || "Checking available methods…"}</p>;
+  }
+  const availableMethods = availability === "passkey"
+    ? methods.filter(({ href }) => href === "/verify-authenticator/passkey")
+    : methods;
   const methodClass = `flex w-full cursor-pointer items-center gap-3 rounded-lg border border-[#dedede] p-3 text-left hover:bg-[#f7f7f7] ${focusClass}`;
 
   return (
+    <>
     <ul className="mt-6 space-y-3">
-      {methods.map(({ name, description, href, icon }) => (
+      {availableMethods.map(({ name, description, href, icon }) => (
         <li key={name}>
           <Link href={href} className={methodClass}>
             <span className="grid size-10 shrink-0 place-items-center rounded bg-[#f4f4f4]">
@@ -58,5 +81,13 @@ export function VerificationMethods() {
         </li>
       ))}
     </ul>
+    <p className="mt-6 text-center text-xs leading-4 text-[#5f5f5f]">
+      {availability === "passkey" ? "If your usual passkey is unavailable, use another passkey registered to this account." : (
+        <>Can&apos;t access any of these methods?{" "}
+          <Link href="/forgot-password" className={`font-medium ${textActionClass}`}>Recover your account</Link>
+        </>
+      )}
+    </p>
+    </>
   );
 }

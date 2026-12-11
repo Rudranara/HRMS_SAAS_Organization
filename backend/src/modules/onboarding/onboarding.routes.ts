@@ -8,9 +8,11 @@ import { ApiError } from "../../utils/api-error.js";
 import { sendSuccess } from "../../utils/api-response.js";
 import { onboardingCookie, onboardingCookieOptions, onboardingDigest } from "./onboarding-credential.js";
 import totpEnrollmentRoutes from "./totp-enrollment.routes.js";
+import passkeyEnrollmentRoutes from "./passkey-enrollment.routes.js";
 
 const router = Router();
 router.use("/totp", totpEnrollmentRoutes);
+router.use("/passkey", passkeyEnrollmentRoutes);
 const workspaceRequest = z.object({
   name: z.string().trim().min(1).max(150).regex(/^[^\p{Cc}]+$/u),
   website: z.url({ protocol: /^https$/ }).max(2048).optional(),

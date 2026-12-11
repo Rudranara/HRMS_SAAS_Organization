@@ -109,6 +109,7 @@ model SignupPassword {
   onboardingExpiresAt   DateTime?
   organization         Organization?
   totpEnrollment       SignupTotpEnrollment?
+  passkeys             PasskeyCredential[]
   createdAt             DateTime  @default(now())
 
   @@map("signup_passwords")
@@ -125,4 +126,26 @@ model SignupTotpEnrollment {
   recoveryCodeHashes Json?
 
   @@map("signup_totp_enrollments")
+}
+
+enum PasskeyDeviceType {
+  SINGLE_DEVICE
+  MULTI_DEVICE
+}
+
+model PasskeyCredential {
+  credentialId Bytes             @id @db.VarBinary(1023)
+  accountEmail String            @db.VarChar(254)
+  account      SignupPassword    @relation(fields: [accountEmail], references: [email], onDelete: Cascade, onUpdate: Restrict, map: "passkey_credentials_accountEmail_fkey")
+  userHandle   Bytes             @db.Binary(32)
+  publicKey    Bytes             @db.Blob
+  counter      Int               @db.UnsignedInt
+  transports   Json?
+  deviceType   PasskeyDeviceType
+  backedUp     Boolean
+  createdAt    DateTime          @default(now())
+  lastUsedAt   DateTime?
+
+  @@index([accountEmail], map: "passkey_credentials_accountEmail_idx")
+  @@map("passkey_credentials")
 }

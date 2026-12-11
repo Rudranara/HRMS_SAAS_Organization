@@ -38,7 +38,7 @@ export function SignInForm() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, ...((destination === "authenticator" || destination === "onboarding") && { continue: destination }) }),
+        body: JSON.stringify({ email, password, ...((destination === "authenticator" || destination === "onboarding" || destination === "passkey") && { continue: destination }) }),
         signal: AbortSignal.timeout(15_000),
       });
 
@@ -46,10 +46,10 @@ export function SignInForm() {
       if (result && typeof result === "object" && "success" in result && result.success === true) {
         setPasswordVisible(false);
         const next = getSignInNext(result);
-        if (next === "verify-authenticator") {
+        if (next === "verify-authenticator" || next === "verify-passkey") {
           const passwordInput = form.querySelector<HTMLInputElement>("#sign-in-password");
           if (passwordInput) passwordInput.value = "";
-          router.replace(signInVerificationPath);
+          router.replace(next === "verify-passkey" ? "/verify-authenticator/passkey" : signInVerificationPath);
           return;
         }
         setFeedback({ message: "Sign-in successful.", success: true });

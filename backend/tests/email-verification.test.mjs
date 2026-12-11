@@ -9,10 +9,10 @@ import "dotenv/config";
 
 const database = new URL(process.env.DATABASE_URL);
 assert.equal(process.env.NODE_ENV, "development");
-assert.ok(["127.0.0.1", "localhost"].includes(database.hostname));
+assert.equal(database.host, "127.0.0.1:33317", "Run against disposable MariaDB");
 assert.equal(database.pathname, "/hrms_saas_organization");
 process.env.LOG_LEVEL = "silent";
-assert.equal(new URL(process.env.REDIS_URL).href, "redis://127.0.0.1:6380");
+assert.equal(new URL(process.env.REDIS_URL).href, "redis://127.0.0.1:36379");
 const redisPrefix = `hrms:test:auth:${randomUUID()}:`;
 process.env.REDIS_KEY_PREFIX = redisPrefix;
 
@@ -461,6 +461,14 @@ await test("completes signup and sends one welcome email to the verified address
       .find((value) => value.startsWith("hrms_workspace_onboarding="));
     assert.match(onboarding, /Path=\/api\/v1\/onboarding.*HttpOnly/);
     const [onboardingCookie] = onboarding.split(";");
+    const enrollment = detailsResults.find(({ status }) => status === 204).headers.getSetCookie()
+      .find((value) => value.startsWith("hrms_passkey_enrollment="));
+    assert.match(enrollment, /Path=\/api\/v1\/onboarding\/passkey.*HttpOnly/);
+    const passkeyStatus = (cookie) => fetch(`${base.replace(/\/signup$/, "")}/onboarding/passkey/status`, {
+      headers: { Cookie: cookie },
+    });
+    const enrollmentCookies = onboardingCookie + "; " + enrollment.split(";")[0];
+    assert.equal((await (await passkeyStatus(enrollmentCookies)).json()).code, "PASSKEY_WORKSPACE_REQUIRED");
     const details = {
       name: "Acme Technology", website: "https://example.com", industry: "IT & Software", teamSize: "51–100",
       country: "in", timeZone: "Asia/Kolkata", currency: "INR",
@@ -474,6 +482,8 @@ await test("completes signup and sends one welcome email to the verified address
     assert.deepEqual(workspaceResults.map(({ status }) => status).sort(), [200, 201]);
     const [firstWorkspace, secondWorkspace] = await Promise.all(workspaceResults.map((response) => response.json()));
     assert.deepEqual(firstWorkspace.data, secondWorkspace.data);
+    assert.equal((await passkeyStatus(enrollmentCookies)).status, 200);
+    assert.equal((await (await passkeyStatus(onboardingCookie)).json()).code, "PASSKEY_REAUTH_REQUIRED");
     const workspace = await prisma.organization.findUniqueOrThrow({ where: { ownerEmail: email } });
     for (const [field, value] of Object.entries({ ...details, country: "IN" })) assert.equal(workspace[field], value);
 

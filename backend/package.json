@@ -11,6 +11,7 @@
     "mail:test": "tsx src/scripts/mail-test.ts",
     "test:email-verification": "node --experimental-test-module-mocks --test tests/email-verification.test.mjs",
     "test:totp": "node --experimental-test-module-mocks --test tests/totp-enrollment.test.mjs",
+    "test:passkey": "node --test tests/passkey.test.mjs",
     "test:redis": "node --test tests/redis.test.mjs",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
@@ -26,6 +27,7 @@
   "dependencies": {
     "@prisma/adapter-mariadb": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@simplewebauthn/server": "14.2.0",
     "argon2": "^0.45.2",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
