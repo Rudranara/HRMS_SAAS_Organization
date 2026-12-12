@@ -80,7 +80,7 @@ export function ProvisioningResult({ state, onRetry, onReview }: {
       </h1>
       <p className="mx-auto mt-2 max-w-[20rem] text-sm leading-5 text-[#5f5f5f]">
         {status === "loading" ? "We're getting everything ready for your organization. This may take a moment."
-          : status === "sign-in-required" ? "Sign in to create your workspace using the details you entered."
+          : status === "sign-in-required" ? "Sign in to review your details and finish creating your workspace."
           : state.action === "review" ? <>Some workspace details need your attention.<br />Review them and try again.</>
           : <>Your setup details are saved in this browser.<br />Please try creating your workspace again.</>}
       </p>

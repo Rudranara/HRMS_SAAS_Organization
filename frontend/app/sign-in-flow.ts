@@ -1,6 +1,5 @@
-import { onboardingDraftKeys, onboardingResumeKey, onboardingResumePath } from "./onboarding/onboarding-draft";
-
 export const signInVerificationPath = "/verify-authenticator";
+export const twoFactorRequiredPath = "/two-factor-required";
 
 export function getSignInNext(result: unknown) {
   if (!result || typeof result !== "object" || !("data" in result)) return;
@@ -12,8 +11,6 @@ export function getSignInNext(result: unknown) {
 export function resumeSignIn(next: unknown) {
   if (next === "passkey") return "/onboarding/passkey";
   if (next === "authenticator") return "/onboarding/authenticator";
-  if (next === "onboarding" && Object.values(onboardingDraftKeys).every((key) => sessionStorage.getItem(key))) {
-    sessionStorage.setItem(onboardingResumeKey, "ready");
-    return onboardingResumePath;
-  }
+  if (next === "onboarding") return "/onboarding";
+  if (next === "two-factor-required") return twoFactorRequiredPath;
 }

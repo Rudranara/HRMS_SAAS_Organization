@@ -4,10 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { focusClass, textActionClass } from "@/components/account-ui";
+import { loadAccountSession, signOutAccount, type Profile } from "../account-session";
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
-
-type Profile = { firstName: string | null; lastName: string | null; email: string };
 type ProfileState =
   | { status: "loading" | "signed-out" | "unavailable" }
   | { status: "loaded"; account: Profile };
@@ -15,26 +13,23 @@ type ProfileState =
 const ProfileContext = createContext<Profile | null>(null);
 
 export function DashboardGate({ children }: { children: ReactNode }) {
-  const [profile, setProfile] = useState<ProfileState>({ status: apiUrl ? "loading" : "unavailable" });
+  const router = useRouter();
+  const [profile, setProfile] = useState<ProfileState>({ status: "loading" });
 
   useEffect(() => {
-    if (!apiUrl) return;
     const controller = new AbortController();
 
     async function loadProfile() {
       try {
-        const response = await fetch(`${apiUrl}/onboarding/profile`, {
-          credentials: "include",
-          cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-        });
-        if (response.status === 401) {
+        const session = await loadAccountSession(controller.signal);
+        if (controller.signal.aborted) return;
+        if (session.redirect === "/sign-in") {
           setProfile({ status: "signed-out" });
-          return;
+        } else if (session.redirect) {
+          router.replace(session.redirect);
+        } else {
+          setProfile({ status: "loaded", account: session.profile });
         }
-        if (!response.ok) throw new Error("Account profile unavailable");
-        const result: { data: Profile } = await response.json();
-        if (!controller.signal.aborted) setProfile({ status: "loaded", account: result.data });
       } catch {
         if (!controller.signal.aborted) setProfile({ status: "unavailable" });
       }
@@ -42,7 +37,7 @@ export function DashboardGate({ children }: { children: ReactNode }) {
 
     void loadProfile();
     return () => controller.abort();
-  }, []);
+  }, [router]);
 
   if (profile.status === "loaded") {
     return <ProfileContext.Provider value={profile.account}>{children}</ProfileContext.Provider>;
@@ -66,17 +61,11 @@ export function DashboardProfile() {
   const logoutDialog = useRef<HTMLDialogElement>(null);
 
   async function logOut() {
-    if (!apiUrl || loggingOut) return;
+    if (loggingOut) return;
     setLoggingOut(true);
     setLogoutError("");
     try {
-      const response = await fetch(`${apiUrl}/onboarding/logout`, {
-        method: "POST",
-        credentials: "include",
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error("Logout failed");
+      await signOutAccount();
 
       logoutDialog.current?.close();
       router.replace("/sign-in");

@@ -19,9 +19,14 @@ export async function findPasskeyEnrollmentSession(cookie: unknown, grantCookie:
   const digest = onboardingDigest(cookie);
   const account = await prisma.signupPassword.findUnique({
     where: { onboardingTokenHash: digest, onboardingExpiresAt: { gt: new Date() }, detailsCompletedAt: { not: null } },
-    select: { email: true },
+    select: { email: true, onboardingSetupOnly: true },
   });
   if (!account) throw sessionRequired();
+  if (account.onboardingSetupOnly) {
+    throw new ApiError("Set up your authenticator app to finish security setup.", 403, undefined, {
+      code: "PASSKEY_AUTHENTICATOR_SETUP_REQUIRED",
+    });
+  }
   const grant = await readPasskeyEnrollmentGrant(grantCookie, digest);
   return { account: account.email, digest, grantCookie, key: `${grant.key}:registration`, scope: "registration" as const };
 }

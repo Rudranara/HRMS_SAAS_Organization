@@ -135,6 +135,10 @@ export const passkeyEnrollmentLimiters = {
   ip: createLimiter("passkey-enrollment", 30, signInFeedback),
   account: createLimiter("passkey-enrollment-account", 10, signInFeedback, { account: true }),
 };
+export const passwordlessPasskeyLimiters = {
+  optionsIp: createLimiter("passwordless-passkey-options", 30, signInFeedback),
+  verifyIp: createLimiter("passwordless-passkey-verify", 30, signInFeedback),
+};
 export const signInTotpLimiter = createLimiter("sign-in-totp", 30, signInFeedback, { skipSuccess: true });
 export const signInTotpAccountLimiter = createLimiter("sign-in-totp-account", 5, signInFeedback, { account: true, skipSuccess: true });
 export const signInEmailSendAccountLimiter = createLimiter("sign-in-email-send-account", 6, signInFeedback, { account: true });

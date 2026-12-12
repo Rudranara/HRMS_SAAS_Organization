@@ -21,7 +21,8 @@ local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local raw = redis.call('GET', KEYS[1])
 local ttl = redis.call('PTTL', KEYS[1])
-local separate = ARGV[2] == 'registration'
+local registration = ARGV[2] == 'registration'
+local separate = registration or ARGV[2] == 'discovery'
 if not separate and (not raw or ttl <= 0) then return {'session'} end
 local parent = raw and cjson.decode(raw) or {}
 local ceremony = parent.passkey
@@ -29,7 +30,8 @@ local ceremony = parent.passkey
 if action == 'issue' then
   if ceremony and ceremony.expiresAt > now and ceremony.claimedUntil
      and ceremony.claimedUntil > now then return {'busy'} end
-  if separate then ttl = tonumber(ARGV[5]) - now end
+  if registration then ttl = tonumber(ARGV[5]) - now end
+  if ARGV[2] == 'discovery' then ttl = tonumber(ARGV[4]) end
   local lifetime = math.min(ttl, tonumber(ARGV[4]))
   if lifetime <= 0 then return {'session'} end
   ceremony = cjson.decode(ARGV[3])
@@ -67,7 +69,7 @@ end
 return {'ok'}
 `;
 
-type Scope = "registration" | "authentication";
+type Scope = "registration" | "authentication" | "discovery";
 type Target = { key: string; scope: Scope; account: string };
 type Result = ["ok" | "session" | "expired" | "busy", string?];
 

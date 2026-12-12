@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { primaryActionClass, textActionClass } from "@/components/account-ui";
-import { PasskeyRequestError, passkeyFeedback, passkeyRequest } from "../../passkey-request";
+import { PasskeyRequestError, passkeyFeedback, passkeyRequest, type SignInMethodAvailability } from "../../passkey-request";
 import { getSignInNext, resumeSignIn } from "../../sign-in-flow";
 
 const sessionPath = "/sign-in/totp";
@@ -16,7 +16,7 @@ type AuthenticationOptions = { data: { ceremonyId: string; options: PublicKeyCre
 export function PasskeyButton() {
   const router = useRouter();
   const [status, setStatus] = useState("");
-  const [state, setState] = useState<"checking" | "ready" | "busy" | "expired" | "unsupported">("checking");
+  const [state, setState] = useState<"checking" | "ready" | "busy" | "expired" | "unavailable" | "unsupported">("checking");
   const operation = useRef<AbortController | null>(null);
   const dialogOpen = useRef(false);
 
@@ -24,8 +24,10 @@ export function PasskeyButton() {
     const check = new AbortController();
     async function checkSession() {
       try {
-        await passkeyRequest(sessionPath, check.signal);
-        if (!check.signal.aborted) setState("ready");
+        const { data } = await passkeyRequest<SignInMethodAvailability>(sessionPath, check.signal);
+        if (check.signal.aborted) return;
+        setState(data.hasPasskey ? "ready" : "unavailable");
+        if (!data.hasPasskey) setStatus("The account used for this sign-in has no registered passkey.");
       } catch (error) {
         if (check.signal.aborted) return;
         setStatus(passkeyFeedback(error));
@@ -54,7 +56,7 @@ export function PasskeyButton() {
     operation.current = controller;
     setStatus("");
     setState("busy");
-    let nextState: "ready" | "expired" | "busy" = "ready";
+    let nextState: "ready" | "expired" | "unavailable" | "busy" = "ready";
     try {
       const { data } = await passkeyRequest<AuthenticationOptions>(`${sessionPath}/passkey/options`, controller.signal, {});
       if (controller.signal.aborted) return;
@@ -76,7 +78,10 @@ export function PasskeyButton() {
       router.replace(destination);
     } catch (error) {
       if (controller.signal.aborted) return;
-      if (error instanceof PasskeyRequestError && error.status === 401) nextState = "expired";
+      if (error instanceof PasskeyRequestError) {
+        if (error.status === 401) nextState = "expired";
+        if (error.code === "PASSKEY_UNAVAILABLE") nextState = "unavailable";
+      }
       setStatus(passkeyFeedback(error));
     } finally {
       dialogOpen.current = false;

@@ -6,7 +6,7 @@ import { postAccountRequest } from "../sign-up/email-verification";
 import { BusinessProfileForm } from "./business-profile-form";
 import { OrganizationDetailsForm } from "./organization-details-form";
 import { RegionalSettingsForm } from "./regional-settings-form";
-import { onboardingDraftKeys, onboardingResumeKey } from "./onboarding-draft";
+import { onboardingDraftKeys } from "./onboarding-draft";
 import { ProvisioningResult, type ProvisioningState } from "./provisioning-result";
 
 const steps = {
@@ -65,21 +65,6 @@ export function OnboardingSteps() {
       submitting.current = false;
     }
   }, []);
-
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("resume") !== "workspace") return;
-
-    const timer = window.setTimeout(() => {
-      try {
-        if (sessionStorage.getItem(onboardingResumeKey) !== "ready") return;
-        sessionStorage.removeItem(onboardingResumeKey);
-      } catch {
-        return;
-      }
-      void createWorkspace();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [createWorkspace]);
 
   if (provisioning) {
     return <ProvisioningResult state={provisioning} onRetry={() => void createWorkspace()} onReview={() => setProvisioning(null)} />;

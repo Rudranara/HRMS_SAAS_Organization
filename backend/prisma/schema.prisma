@@ -107,6 +107,7 @@ model SignupPassword {
   detailsTokenExpiresAt DateTime?
   onboardingTokenHash   String?   @unique @db.Char(64)
   onboardingExpiresAt   DateTime?
+  onboardingSetupOnly    Boolean   @default(false)
   organization         Organization?
   totpEnrollment       SignupTotpEnrollment?
   passkeys             PasskeyCredential[]
@@ -124,6 +125,7 @@ model SignupTotpEnrollment {
   confirmedAt        DateTime       @default(now())
   lastAcceptedStep   BigInt
   recoveryCodeHashes Json?
+  requiresPasskeyVerification Boolean @default(false)
 
   @@map("signup_totp_enrollments")
 }

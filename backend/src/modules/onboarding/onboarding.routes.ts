@@ -45,11 +45,25 @@ router.get("/profile", async (req, res) => {
       onboardingExpiresAt: { gt: new Date() },
       detailsCompletedAt: { not: null },
     },
-    select: { firstName: true, lastName: true, email: true },
+    select: {
+      firstName: true, lastName: true, email: true,
+      onboardingSetupOnly: true,
+      organization: { select: { id: true } },
+      totpEnrollment: { select: { id: true } },
+    },
   });
   if (!profile) throw sessionRequired();
+  if (!profile.organization) {
+    throw new ApiError("Complete workspace onboarding before accessing your dashboard.", HTTP_STATUS.FORBIDDEN,
+      undefined, { code: "WORKSPACE_REQUIRED" });
+  }
+  if (!profile.totpEnrollment) {
+    throw new ApiError("Set up two-factor authentication before accessing your dashboard.", HTTP_STATUS.FORBIDDEN,
+      undefined, { code: "TWO_FACTOR_SETUP_REQUIRED" });
+  }
+  if (profile.onboardingSetupOnly) throw sessionRequired();
 
-  sendSuccess(res, "Account profile.", profile);
+  sendSuccess(res, "Account profile.", { firstName: profile.firstName, lastName: profile.lastName, email: profile.email });
 });
 
 router.post("/logout", async (req, res) => {

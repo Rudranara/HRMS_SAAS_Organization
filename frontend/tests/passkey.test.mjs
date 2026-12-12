@@ -100,6 +100,18 @@ test("Chromium completes signup and workspace onboarding before registering and 
   await page.getByRole("link", { name: "Sign in again" }).waitFor();
   assert.ok(await page.getByRole("button", { name: "Continue with passkey" }).isDisabled());
 
+  const authenticatorOnly = await fixture.account();
+  await page.goto(origin + "/sign-in");
+  await page.getByLabel("Work email").fill(authenticatorOnly.email);
+  await page.locator("#sign-in-password").fill(authenticatorOnly.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("link", { name: "Use another method" }).click();
+  for (const name of [/^Authenticator app/, /^Email verification/, /^SMS verification/, /^Recovery code/]) {
+    await page.getByRole("link", { name }).waitFor();
+  }
+  assert.equal(await page.getByRole("link", { name: /^Passkey/ }).count(), 0);
+  await context.clearCookies();
+
   await page.goto(origin + "/onboarding/passkey");
   await page.getByRole("link", { name: "Sign in again" }).waitFor();
   assert.ok(await page.getByRole("button", { name: "Create passkey" }).isDisabled());
@@ -145,6 +157,40 @@ test("Chromium completes signup and workspace onboarding before registering and 
   await page.getByRole("heading", { name: "Your workspace is ready" }).waitFor();
   await page.getByRole("link", { name: "Continue", exact: true }).click();
   await page.waitForURL(origin + "/onboarding/select-method");
+  assert.equal((await context.request.get(fixture.api + "/onboarding/passkey/status")).status(), 200);
+
+  await context.clearCookies();
+  const signIn = async () => {
+    await page.goto(origin + "/sign-in");
+    await page.getByLabel("Work email").fill(email);
+    await page.locator("#sign-in-password").fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  };
+  await signIn();
+  await page.waitForURL(origin + "/two-factor-required");
+  const setupAction = page.getByRole("link", { name: "Set up two-factor authentication", exact: true });
+  await setupAction.waitFor();
+
+  const blockedProfile = await context.request.get(fixture.api + "/onboarding/profile");
+  assert.equal(blockedProfile.status(), 403);
+  assert.equal((await blockedProfile.json()).code, "TWO_FACTOR_SETUP_REQUIRED");
+  await page.goto(origin + "/dashboard");
+  await page.waitForURL(origin + "/two-factor-required");
+  await setupAction.waitFor();
+  const setupCookie = (await context.cookies(fixture.api + "/onboarding/profile"))
+    .find((cookie) => cookie.name === "hrms_workspace_onboarding");
+  assert.ok(setupCookie);
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.waitForURL(origin + "/sign-in");
+  const signedOut = await context.request.get(fixture.api + "/onboarding/profile", {
+    headers: { Cookie: `${setupCookie.name}=${setupCookie.value}` },
+  });
+  assert.equal(signedOut.status(), 401);
+
+  await signIn();
+  await setupAction.click();
+  await page.waitForURL(origin + "/onboarding/select-method");
+  await page.getByRole("link", { name: /^Authenticator app/ }).waitFor();
   await page.getByRole("link", { name: /^Passkey/ }).click();
   await page.waitForURL(origin + "/onboarding/passkey");
   await page.getByRole("button", { name: "Create passkey" }).waitFor();
@@ -163,19 +209,59 @@ test("Chromium completes signup and workspace onboarding before registering and 
   await page.getByRole("button", { name: "Create passkey" }).click();
   await page.getByText("Passkey created.").waitFor();
   t.mock.timers.reset();
-  await page.getByRole("link", { name: "Continue to dashboard" }).click();
-  await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Continue", exact: true }).click();
+  await page.waitForURL(origin + "/two-factor-required");
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
   assert.equal(credentials.length, 1);
   assert.equal(credentials[0].rpId, "localhost");
   assert.ok(credentials[0].isResidentCredential);
   await context.clearCookies();
 
+  await signIn();
+  await page.waitForURL(origin + "/two-factor-required");
+  await setupAction.waitFor();
+  assert.equal((await (await context.request.get(fixture.api + "/onboarding/profile")).json()).code, "TWO_FACTOR_SETUP_REQUIRED");
+  await context.clearCookies();
+
   await page.goto(origin + "/sign-in");
-  await page.getByLabel("Work email").fill(email);
-  await page.locator("#sign-in-password").fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.waitForURL(origin + "/verify-authenticator/passkey");
+  assert.equal(await page.getByLabel("Work email").inputValue(), "");
+  assert.equal(await page.locator("#sign-in-password").inputValue(), "");
+  await page.evaluate(() => {
+    const get = navigator.credentials.get;
+    navigator.credentials.get = function () {
+      navigator.credentials.get = get;
+      return Promise.reject(new DOMException("User cancelled the dialog", "NotAllowedError"));
+    };
+  });
+  const passwordless = page.getByRole("button", { name: "Sign in with a passkey", exact: true });
+  await passwordless.click();
+  await page.getByText(/Passkey sign-in was cancelled/).waitFor();
+  assert.equal((await context.request.get(fixture.api + "/onboarding/profile")).status(), 401);
+  await passwordless.click();
+  await page.waitForURL(origin + "/two-factor-required");
+  assert.equal((await (await context.request.get(fixture.api + "/onboarding/profile")).json()).code, "TWO_FACTOR_SETUP_REQUIRED");
+  await signIn();
+  await page.waitForURL(origin + "/two-factor-required");
+  await setupAction.click();
+  await page.waitForURL(origin + "/onboarding/select-method");
+  const enrollment = page.waitForResponse((response) =>
+    response.url().endsWith("/onboarding/totp/enrollment") && response.status() === 200
+  );
+  await page.getByRole("link", { name: /^Authenticator app/ }).click();
+  await page.waitForURL(origin + "/onboarding/authenticator");
+  const { data: setup } = await (await enrollment).json();
+  await page.locator("#authenticator-code").fill(await fixture.authenticatorCode(setup.manualKey, -30));
+  await page.getByRole("button", { name: "Verify and enable" }).click();
+  await page.waitForURL(origin + "/onboarding/recovery-codes");
+  await page.getByRole("checkbox", { name: "I've saved my recovery codes" }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.waitForURL(origin + "/onboarding/success");
+  assert.equal((await context.request.get(fixture.api + "/onboarding/profile")).status(), 401);
+  assert.equal((await context.request.get(fixture.api + "/sign-in/totp")).status(), 401);
+  await context.clearCookies();
+
+  await signIn();
+  await page.waitForURL(origin + "/verify-authenticator");
   const pendingCookies = await context.cookies(fixture.api + "/sign-in/totp");
   const pending = pendingCookies.find((cookie) => cookie.name === "hrms_sign_in_totp");
   assert.equal(pending?.httpOnly, true);
@@ -183,7 +269,12 @@ test("Chromium completes signup and workspace onboarding before registering and 
   const before = await context.request.get(fixture.api + "/onboarding/profile");
   assert.equal(before.status(), 401);
 
-  await page.goto(origin + "/verify-authenticator/passkey");
+  await page.getByRole("link", { name: "Use another method" }).click();
+  for (const name of [/^Authenticator app/, /^Email verification/, /^SMS verification/, /^Recovery code/]) {
+    await page.getByRole("link", { name }).waitFor();
+  }
+  await page.getByRole("link", { name: /^Passkey/ }).click();
+  await page.waitForURL(origin + "/verify-authenticator/passkey");
   await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
   const issued = page.waitForResponse((response) => response.url().endsWith("/passkey/options") && response.status() === 200);
   await page.getByRole("button", { name: "Continue with passkey" }).click();
@@ -196,7 +287,7 @@ test("Chromium completes signup and workspace onboarding before registering and 
 
   await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: true });
   await page.getByRole("link", { name: /^Passkey/ }).waitFor();
-  assert.equal(await page.getByRole("link", { name: /^Authenticator app/ }).count(), 0);
+  await page.getByRole("link", { name: /^Authenticator app/ }).waitFor();
   await page.getByRole("link", { name: /^Passkey/ }).click();
   await page.getByRole("button", { name: "Continue with passkey" }).click();
   await page.waitForURL(origin + "/dashboard");
@@ -209,5 +300,14 @@ test("Chromium completes signup and workspace onboarding before registering and 
     .find((cookie) => cookie.name === "hrms_workspace_onboarding");
   assert.equal(session?.httpOnly, true);
   assert.equal(session?.sameSite, "Lax");
+  assert.equal((await context.request.get(fixture.api + "/sign-in/totp")).status(), 401);
+
+  await context.clearCookies();
+  await signIn();
+  await page.waitForURL(origin + "/verify-authenticator");
+  await page.locator("#sign-in-authenticator-code").fill(await fixture.authenticatorCode(setup.manualKey));
+  await page.getByRole("button", { name: "Verify and sign in" }).click();
+  await page.waitForURL(origin + "/dashboard");
+  await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
   assert.equal((await context.request.get(fixture.api + "/sign-in/totp")).status(), 401);
 });

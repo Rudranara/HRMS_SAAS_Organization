@@ -39,6 +39,7 @@ export async function startPasskeyFixture(origin, port = 0) {
 
   return {
     api, origin, prisma, redis, recoveryCode,
+    authenticatorCode: (secret, offsetSeconds = 0) => codeAt(secret, Math.floor(Date.now() / 1000) + offsetSeconds),
     async account(enrolled = true, workspace = true) {
       const email = `passkey-${randomUUID()}@example.com`;
       accounts.push(email);
@@ -68,6 +69,10 @@ export async function startPasskeyFixture(origin, port = 0) {
       const token = cookie.split("=")[1];
       const digest = createHash("sha256").update(token).digest("hex");
       return `${process.env.REDIS_KEY_PREFIX}session:sign-in-totp:${digest}`;
+    },
+    passwordlessKey(cookie) {
+      const digest = createHash("sha256").update(cookie.split("=")[1]).digest("hex");
+      return `${process.env.REDIS_KEY_PREFIX}session:passwordless-passkey:${digest}`;
     },
     async close() {
       await new Promise((resolve) => server.close(resolve));

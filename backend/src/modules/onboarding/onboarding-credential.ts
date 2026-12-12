@@ -16,7 +16,11 @@ export function onboardingDigest(token: string) {
   return verificationDigest("workspace-onboarding", token);
 }
 
-export function issueOnboardingCredential() {
+export function issueOnboardingCredential(onboardingSetupOnly = false) {
   const token = randomBytes(32).toString("base64url");
-  return { token, data: { onboardingTokenHash: onboardingDigest(token), onboardingExpiresAt: new Date(Date.now() + onboardingSessionLifetimeMs) } };
+  return { token, data: {
+    onboardingTokenHash: onboardingDigest(token),
+    onboardingExpiresAt: new Date(Date.now() + onboardingSessionLifetimeMs),
+    onboardingSetupOnly,
+  } };
 }

@@ -5,9 +5,7 @@ export const onboardingDraftKeys = {
   business: "hrms.onboarding.business-profile",
   regional: "hrms.onboarding.regional-settings",
 };
-export const onboardingResumeKey = "hrms.onboarding.resume-workspace";
 export const onboardingSignInPath = "/sign-in?continue=onboarding";
-export const onboardingResumePath = "/onboarding?resume=workspace";
 
 function subscribe(onChange: () => void) {
   window.addEventListener("storage", onChange);
