@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "Enter your name and contact details to complete signup.",
 };
 
+export const instant = false;
+
 export default function PersonalDetailsPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

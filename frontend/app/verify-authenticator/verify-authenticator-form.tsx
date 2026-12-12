@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { primaryActionClass, textActionClass } from "@/components/account-ui";
 import { VerificationCodeInput, verificationCodeLength } from "@/components/verification-code-input";
-import { getSignInNext, resumeSignIn } from "../sign-in-flow";
+import { getSignInNext, overviewPath, resumeSignIn } from "../sign-in-flow";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const unavailable = "Authenticator verification is temporarily unavailable. Please try again.";
@@ -82,7 +82,7 @@ export function VerifyAuthenticatorForm() {
       const result = await response.json().catch(() => null);
       if (controller.signal.aborted) return;
       if (response.ok && result?.success === true) {
-        let destination = "/dashboard";
+        let destination = overviewPath;
         try {
           destination = resumeSignIn(getSignInNext(result)) ?? destination;
         } catch {

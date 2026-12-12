@@ -9,6 +9,8 @@ export const metadata: Metadata = {
   title: "Verify your sign-in by SMS | HRMS Cloud",
 };
 
+export const instant = false;
+
 export default function SmsVerificationPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

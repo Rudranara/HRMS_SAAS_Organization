@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "Choose a security method to set up for your HRMS Cloud account.",
 };
 
+export const instant = false;
+
 export default function SelectMethodPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

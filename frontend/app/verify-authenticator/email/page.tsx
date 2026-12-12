@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   description: "Verify sign-in with a code sent to your email address.",
 };
 
+export const instant = false;
+
 export default function EmailVerificationPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

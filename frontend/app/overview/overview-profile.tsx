@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { focusClass } from "@/components/account-ui";
 import { loadAccountSession, signOutAccount, type Profile } from "../account-session";
+import { WorkspaceIcon } from "./workspace-icon";
 
 type ProfileState =
   | { status: "loading" | "unavailable" }
@@ -11,7 +12,7 @@ type ProfileState =
 
 const ProfileContext = createContext<Profile | null>(null);
 
-export function DashboardGate({ children }: { children: ReactNode }) {
+export function OverviewGate({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [profile, setProfile] = useState<ProfileState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -52,17 +53,36 @@ export function DashboardGate({ children }: { children: ReactNode }) {
   }
   return (
     <main className="grid min-h-dvh place-content-center bg-[#f7f8f8] text-[#2d2e2e]">
-      <p role="status">{profile.status === "loading" ? "Loading your dashboard…" : "Dashboard is temporarily unavailable."}</p>
+      <p role="status">{profile.status === "loading" ? "Loading your overview…" : "Overview is temporarily unavailable."}</p>
     </main>
   );
 }
 
-export function DashboardProfile() {
-  const router = useRouter();
+export function useOverviewProfile() {
   const account = useContext(ProfileContext);
+  if (!account) throw new Error("Overview requires an account session");
+  return account;
+}
+
+export function OverviewProfile({ compact = false }: { compact?: boolean }) {
+  const router = useRouter();
+  const account = useOverviewProfile();
+  const logoutHeading = useId();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
+  const profileMenu = useRef<HTMLDetailsElement>(null);
+  const profileTrigger = useRef<HTMLElement>(null);
   const logoutDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    function closeOnOutsideClick(event: MouseEvent) {
+      const menu = profileMenu.current;
+      if (menu?.open && !event.composedPath().includes(menu)) menu.open = false;
+    }
+
+    document.addEventListener("click", closeOnOutsideClick, true);
+    return () => document.removeEventListener("click", closeOnOutsideClick, true);
+  }, []);
 
   async function logOut() {
     if (loggingOut) return;
@@ -87,18 +107,20 @@ export function DashboardProfile() {
   return (
     <>
       <details
+        ref={profileMenu}
         className="relative z-10 min-w-0"
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !event.currentTarget.open) return;
           event.currentTarget.open = false;
-          event.currentTarget.querySelector("summary")?.focus();
+          profileTrigger.current?.focus();
         }}
       >
         <summary
+          ref={profileTrigger}
           aria-label="Account profile"
-          className={`flex cursor-pointer list-none items-center gap-2 rounded-lg p-1 pr-2 hover:bg-[#f7f8f8] [&::-webkit-details-marker]:hidden ${focusClass}`}
+          className={`flex cursor-pointer list-none items-center gap-2.5 rounded-md p-1 text-sm hover:bg-[#f5f5f5] [&::-webkit-details-marker]:hidden ${compact ? "w-auto" : "w-full"} ${focusClass}`}
         >
-          <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-[#e7f4ef] text-xs font-semibold text-[#006b56]">
+          <span aria-hidden="true" className={`grid size-9 shrink-0 place-items-center rounded-full text-xs font-medium ${compact ? "bg-[#e7f4ef] text-[#006b56]" : "bg-[#efefef] text-[#565656]"}`}>
             {initials || (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="size-4">
                 <circle cx="12" cy="8" r="3" />
@@ -106,41 +128,37 @@ export function DashboardProfile() {
               </svg>
             )}
           </span>
-          <span className="hidden max-w-40 truncate text-sm font-medium sm:block">{name}</span>
-          <span aria-hidden="true" className="mb-1 size-1.5 rotate-45 border-r border-b border-[#565656]" />
+          {!compact && <span className="min-w-0 flex-1 text-left">
+            <span className="block truncate text-sm font-medium">{name}</span>
+            <span className="block truncate text-xs text-[#656565]">{account.email}</span>
+          </span>}
+          <WorkspaceIcon name="chevrons" className="size-4 shrink-0 text-[#565656]" />
         </summary>
 
-        <div className="absolute top-full right-0 mt-2 w-64 max-w-[calc(100vw-2.5rem)] rounded-lg border border-[#e5e7e6] bg-white p-4 text-sm shadow-sm">
-          {account ? (
-            <>
-              <p className="font-semibold break-words">{names.length ? name : "Account profile"}</p>
-              <p className="mt-1 text-xs break-words text-[#565656]">{account.email}</p>
-              <div className="mt-3 border-t border-[#e5e7e6] pt-2">
-                <button
-                  type="button"
-                  disabled={loggingOut}
-                  onClick={() => {
-                    setLogoutError("");
-                    logoutDialog.current?.showModal();
-                  }}
-                  className={`w-full cursor-pointer rounded-md px-2 py-2 text-left font-medium text-[#9e2a29] hover:bg-[#faf2f2] disabled:cursor-wait disabled:opacity-60 ${focusClass}`}
-                >
-                  {loggingOut ? "Logging out…" : "Log out"}
-                </button>
-              </div>
-            </>
-          ) : null}
+        <div className={`absolute rounded-lg border border-[#e5e7e6] bg-white p-1 text-sm shadow-sm ${compact ? "top-full right-0 mt-2 w-32" : "bottom-full inset-x-0 mb-1"}`}>
+          <button
+            type="button"
+            onClick={() => {
+              if (profileMenu.current) profileMenu.current.open = false;
+              profileTrigger.current?.focus();
+              setLogoutError("");
+              logoutDialog.current?.showModal();
+            }}
+            className={`w-full cursor-pointer rounded-md px-2.5 py-1.5 text-left font-medium text-[#9e2a29] hover:bg-[#faf2f2] ${focusClass}`}
+          >
+            Log out
+          </button>
         </div>
       </details>
       <dialog
         ref={logoutDialog}
-        aria-labelledby="logout-heading"
+        aria-labelledby={logoutHeading}
         onCancel={(event) => {
           if (loggingOut) event.preventDefault();
         }}
         className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-xl border border-[#e5e7e6] bg-white p-6 text-[#2d2e2e] shadow-lg backdrop:bg-black/40"
       >
-        <h2 id="logout-heading" className="text-lg font-semibold leading-6">
+        <h2 id={logoutHeading} className="text-lg font-semibold leading-6">
           Are you sure you want to sign out?
         </h2>
         {logoutError && <p role="alert" className="mt-3 text-sm text-[#9e2a29]">{logoutError}</p>}

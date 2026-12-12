@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { primaryActionClass, textActionClass } from "@/components/account-ui";
 import { PasskeyRequestError, passkeyFeedback, passkeyRequest, type SignInMethodAvailability } from "../../passkey-request";
-import { getSignInNext, resumeSignIn } from "../../sign-in-flow";
+import { getSignInNext, overviewPath, resumeSignIn } from "../../sign-in-flow";
 
 const sessionPath = "/sign-in/totp";
 type AuthenticationOptions = { data: { ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON } };
@@ -68,7 +68,7 @@ export function PasskeyButton() {
         ceremonyId: data.ceremonyId, response,
       });
       if (controller.signal.aborted) return;
-      let destination = "/dashboard";
+      let destination = overviewPath;
       try {
         destination = resumeSignIn(getSignInNext(result)) ?? destination;
       } catch {

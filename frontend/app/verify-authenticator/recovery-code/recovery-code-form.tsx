@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { overviewPath } from "../../sign-in-flow";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { fieldClass, inputClass, primaryActionClass } from "@/components/account-ui";
 
@@ -54,7 +55,7 @@ export function RecoveryCodeForm() {
       if (response.ok && result?.success === true) {
         setCode("");
         setStatus("redirecting");
-        router.replace("/dashboard");
+        router.replace(overviewPath);
         return;
       }
       if (response.status === 401) {

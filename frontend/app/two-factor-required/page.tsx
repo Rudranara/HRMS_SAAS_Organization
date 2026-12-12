@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "Set up two-factor authentication to access your HRMS Cloud workspace.",
 };
 
+export const instant = false;
+
 export default function TwoFactorRequiredPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

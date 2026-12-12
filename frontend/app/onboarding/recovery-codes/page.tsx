@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "Save the recovery codes for your authenticator setup.",
 };
 
+export const instant = false;
+
 export default function RecoveryCodesPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

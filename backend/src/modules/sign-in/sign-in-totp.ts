@@ -18,6 +18,7 @@ const challengeSchema = z.object({
   email: z.email(),
   enrollmentId: z.uuid().optional(),
   verifiedEnrollmentId: z.uuid().optional(),
+  setupBinding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   primary: z.literal("google").optional(),
   passwordBinding: z.string().regex(/^[a-f0-9]{64}$/),
   next: signInDestination,
@@ -70,8 +71,14 @@ async function redisCommand<T>(args: string[]) {
 }
 
 export async function lockAccount(tx: Prisma.TransactionClient, email: string) {
-  const [account] = await tx.$queryRaw<{ passwordHash: string | null; googleSubject: Uint8Array | null }[]>`
-    SELECT passwordHash, googleSubject FROM signup_passwords
+  const [account] = await tx.$queryRaw<{
+    passwordHash: string | null;
+    googleSubject: Uint8Array | null;
+    onboardingSetupOnly: boolean;
+    onboardingTokenHash: string | null;
+    onboardingExpiresAt: Date | null;
+  }[]>`
+    SELECT passwordHash, googleSubject, onboardingSetupOnly, onboardingTokenHash, onboardingExpiresAt FROM signup_passwords
     WHERE email = ${email} AND detailsCompletedAt IS NOT NULL FOR UPDATE`;
   return account;
 }
@@ -113,6 +120,22 @@ async function beginPrimarySignIn(email: string, credential: PrimaryCredentials,
 
   if (!result.challenge) return { onboarding: result.onboarding, next: result.next };
   return { pending: await issueSignInChallenge(result.challenge) };
+}
+
+export async function finishTotpSetup(email: string, setupBinding: string) {
+  const account = await prisma.signupPassword.findUnique({
+    where: { email, onboardingTokenHash: setupBinding, onboardingExpiresAt: { gt: new Date() } },
+    select: { onboardingSetupOnly: true, passwordHash: true, googleSubject: true },
+  });
+  if (!account) throw challengeRequired();
+  if (!account.onboardingSetupOnly) return null;
+
+  // A setup-only session cannot unlock workspace access with a newly added factor.
+  // Omitting enrollmentId limits this challenge to credentials already registered as passkeys.
+  const primary = account.passwordHash ? undefined : "google";
+  const binding = signInBinding(account, primary);
+  if (!binding) throw challengeRequired();
+  return issueSignInChallenge({ email, primary, passwordBinding: binding, setupBinding });
 }
 
 async function issueSignInChallenge(challenge: Challenge) {
@@ -165,6 +188,11 @@ export function withCurrentSignInAccount<T>(
   return prisma.$transaction(async (tx) => {
     const account = await lockAccount(tx, challenge.email);
     if (!account || signInBinding(account, challenge.primary) !== challenge.passwordBinding) throw challengeRequired();
+    if (challenge.setupBinding && (!account.onboardingSetupOnly ||
+        account.onboardingTokenHash !== challenge.setupBinding ||
+        !account.onboardingExpiresAt || account.onboardingExpiresAt.getTime() <= Date.now())) {
+      throw challengeRequired();
+    }
     return operation(tx);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 8000 });
 }

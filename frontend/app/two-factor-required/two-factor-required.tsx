@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { primaryActionClass, textActionClass } from "@/components/account-ui";
 import { loadAccountSession, signOutAccount } from "../account-session";
-import { twoFactorRequiredPath } from "../sign-in-flow";
+import { overviewPath, twoFactorRequiredPath } from "../sign-in-flow";
 
 export function TwoFactorRequired() {
   const router = useRouter();
@@ -23,7 +23,7 @@ export function TwoFactorRequired() {
         if (session.redirect === twoFactorRequiredPath) {
           setStatus("required");
         } else {
-          router.replace(session.redirect ?? "/dashboard");
+          router.replace(session.redirect ?? overviewPath);
         }
       } catch {
         if (!controller.signal.aborted) setStatus("unavailable");

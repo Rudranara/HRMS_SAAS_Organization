@@ -119,7 +119,7 @@ test("Chromium handles Google sign-in and signup, email signup, and passkey auth
     protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
     hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
   } });
-  for (const route of ["/dashboard", "/verify-authenticator/passkey", "/onboarding", "/onboarding/select-method",
+  for (const route of ["/overview", "/dashboard", "/verify-authenticator/passkey", "/onboarding", "/onboarding/select-method",
     "/onboarding/authenticator", "/onboarding/recovery-codes", "/onboarding/success", "/two-factor-required", "/sign-up/success"]) {
     await page.goto(origin + route);
     await page.waitForURL(origin + "/sign-in");
@@ -197,16 +197,24 @@ test("Chromium handles Google sign-in and signup, email signup, and passkey auth
   await page.waitForURL(origin + "/verify-authenticator");
   assert.deepEqual(googleSignInRequests, [null, "more-options", "more-options"].map((entry) => ({ body: null, entry })));
   assert.equal((await context.request.get(fixture.api + "/onboarding/profile")).status(), 401);
-  await page.goto(origin + "/dashboard");
+  await page.goto(origin + "/overview");
   await page.waitForURL(origin + "/sign-in");
   await page.goto(origin + "/verify-authenticator");
   await page.locator("#sign-in-authenticator-code").fill(await linkedAccount.code());
   await page.getByRole("button", { name: "Verify and sign in" }).click();
-  await page.waitForURL(origin + "/dashboard");
-  await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+  await page.waitForURL(origin + "/overview");
+  await page.getByRole("heading", { name: "Getting started", exact: true }).waitFor();
   const googleAccountProfile = await context.request.get(fixture.api + "/onboarding/profile");
   assert.equal(googleAccountProfile.status(), 200);
   assert.equal((await googleAccountProfile.json()).data.email, linkedAccount.email);
+  await page.getByRole("button", { name: "Configure organization" }).click();
+  await page.getByRole("dialog", { name: "Organization details" }).getByText("Passkey fixture", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  const workspaceSearch = page.getByRole("searchbox", { name: "Search workspace setup" });
+  await workspaceSearch.fill("integrations");
+  await page.getByRole("heading", { name: "Integrations", exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Email domain", exact: true }).count(), 0);
+  await workspaceSearch.clear();
   await page.unroute(googleAuthorization, mockGoogleSignIn);
   page.off("request", recordGoogleSignIn);
   await context.clearCookies();
@@ -378,7 +386,7 @@ test("Chromium handles Google sign-in and signup, email signup, and passkey auth
   const blockedProfile = await context.request.get(fixture.api + "/onboarding/profile");
   assert.equal(blockedProfile.status(), 403);
   assert.equal((await blockedProfile.json()).code, "TWO_FACTOR_SETUP_REQUIRED");
-  await page.goto(origin + "/dashboard");
+  await page.goto(origin + "/overview");
   await page.waitForURL(origin + "/two-factor-required");
   await setupAction.waitFor();
   const setupCookie = (await context.cookies(fixture.api + "/onboarding/profile"))
@@ -459,9 +467,14 @@ test("Chromium handles Google sign-in and signup, email signup, and passkey auth
   await page.waitForURL(origin + "/onboarding/recovery-codes");
   await page.getByRole("checkbox", { name: "I've saved my recovery codes" }).check();
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.waitForURL(origin + "/onboarding/success");
+  await page.waitForURL(origin + "/verify-authenticator/passkey");
   assert.equal((await context.request.get(fixture.api + "/onboarding/profile")).status(), 401);
-  assert.equal((await context.request.get(fixture.api + "/sign-in/totp")).status(), 401);
+  const setupChallenge = await context.request.get(fixture.api + "/sign-in/totp");
+  assert.equal(setupChallenge.status(), 200);
+  assert.deepEqual((await setupChallenge.json()).data, { passkeyOnly: true, hasPasskey: true });
+  await page.getByRole("button", { name: "Continue with passkey" }).click();
+  await page.waitForURL(origin + "/overview");
+  assert.equal((await context.request.get(fixture.api + "/onboarding/profile")).status(), 200);
   await context.clearCookies();
 
   await signIn();
@@ -494,8 +507,8 @@ test("Chromium handles Google sign-in and signup, email signup, and passkey auth
   await page.getByRole("link", { name: /^Authenticator app/ }).waitFor();
   await page.getByRole("link", { name: /^Passkey/ }).click();
   await page.getByRole("button", { name: "Continue with passkey" }).click();
-  await page.waitForURL(origin + "/dashboard");
-  await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+  await page.waitForURL(origin + "/overview");
+  await page.getByRole("heading", { name: "Getting started", exact: true }).waitFor();
 
   const after = await context.request.get(fixture.api + "/onboarding/profile");
   assert.equal(after.status(), 200);
@@ -511,7 +524,28 @@ test("Chromium handles Google sign-in and signup, email signup, and passkey auth
   await page.waitForURL(origin + "/verify-authenticator");
   await page.locator("#sign-in-authenticator-code").fill(await fixture.authenticatorCode(setup.manualKey));
   await page.getByRole("button", { name: "Verify and sign in" }).click();
-  await page.waitForURL(origin + "/dashboard");
-  await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+  await page.waitForURL(origin + "/overview");
+  await page.getByRole("heading", { name: "Getting started", exact: true }).waitFor();
   assert.equal((await context.request.get(fixture.api + "/sign-in/totp")).status(), 401);
+
+  await context.clearCookies();
+  const newEnrollment = await fixture.account(false);
+  await page.goto(origin + "/sign-in");
+  await page.getByLabel("Work email").fill(newEnrollment.email);
+  await page.locator("#sign-in-password").fill(newEnrollment.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL(origin + "/two-factor-required");
+  await page.getByRole("link", { name: "Set up two-factor authentication" }).click();
+  const newSetupResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/onboarding/totp/enrollment") && response.status() === 200
+  );
+  await page.getByRole("link", { name: /^Authenticator app/ }).click();
+  const { data: newSetup } = await (await newSetupResponse).json();
+  await page.locator("#authenticator-code").fill(await fixture.authenticatorCode(newSetup.manualKey));
+  await page.getByRole("button", { name: "Verify and enable" }).click();
+  await page.waitForURL(origin + "/onboarding/recovery-codes");
+  await page.getByRole("checkbox", { name: "I've saved my recovery codes" }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.waitForURL(origin + "/overview");
+  await page.getByRole("heading", { name: "Getting started", exact: true }).waitFor();
 });

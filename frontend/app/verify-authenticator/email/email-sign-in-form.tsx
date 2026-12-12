@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { overviewPath } from "../../sign-in-flow";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { primaryActionClass, textActionClass } from "@/components/account-ui";
 import { VerificationCodeInput, verificationCodeLength } from "@/components/verification-code-input";
@@ -118,7 +119,7 @@ export function EmailSignInForm() {
       const { response, result } = await request("verify", { code }, controller.signal);
       if (controller.signal.aborted) return;
       if (response.ok && result?.success === true) {
-        router.replace("/dashboard");
+        router.replace(overviewPath);
         redirecting = true;
         setBusy("redirecting");
       } else if (response.status === 401) {

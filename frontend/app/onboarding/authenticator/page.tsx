@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   description: "Set up an authenticator app for your HRMS Cloud account.",
 };
 
+export const instant = false;
+
 export default function AuthenticatorPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

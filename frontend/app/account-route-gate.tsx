@@ -4,7 +4,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { loadAccountSession } from "./account-session";
 import { decodeResetChallenge, isPasswordResetComplete, readResetChallenge } from "./forgot-password/reset-challenge";
-import { hasRecoveryCodes, isRecoverySetupComplete } from "./onboarding/recovery-codes/recovery-code-handoff";
+import { hasRecoveryCodes } from "./onboarding/recovery-codes/recovery-code-handoff";
+import { overviewPath } from "./sign-in-flow";
 import { decodeStoredChallenge, readStoredChallenge } from "./sign-up/email-verification";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
@@ -12,7 +13,7 @@ const guardedRoutes = new Set([
   "/sign-up/verify-email", "/sign-up/create-password", "/sign-up/personal-details", "/sign-up/success",
   "/forgot-password/verify-email", "/forgot-password/new-password", "/forgot-password/success",
   "/onboarding", "/onboarding/select-method", "/onboarding/passkey", "/onboarding/authenticator",
-  "/onboarding/recovery-codes", "/onboarding/success", "/two-factor-required",
+  "/onboarding/recovery-codes", "/two-factor-required",
 ]);
 
 async function checkStep(path: string, signal: AbortSignal) {
@@ -53,10 +54,8 @@ async function redirectFor(path: string, signal: AbortSignal): Promise<string | 
       return await checkStep("/password-reset/password/status", signal) ? null : "/forgot-password";
     case "/forgot-password/success":
       return isPasswordResetComplete() ? null : "/forgot-password";
-    case "/onboarding/recovery-codes":
-    case "/onboarding/success": {
-      const hasHandoff = path === "/onboarding/recovery-codes" ? hasRecoveryCodes() : isRecoverySetupComplete();
-      if (!hasHandoff) return "/sign-in";
+    case "/onboarding/recovery-codes": {
+      if (!hasRecoveryCodes()) return "/sign-in";
       const enrollment = await checkStep("/onboarding/totp/status", signal);
       return enrollment && (await enrollment.json()).data?.state === "enrolled" ? null : "/sign-in";
     }
@@ -64,10 +63,10 @@ async function redirectFor(path: string, signal: AbortSignal): Promise<string | 
 
   const session = await loadAccountSession(signal);
   if (path === "/onboarding" || path === "/sign-up/success") {
-    return session.redirect === "/onboarding" ? null : session.redirect ?? "/dashboard";
+    return session.redirect === "/onboarding" ? null : session.redirect ?? overviewPath;
   }
   if (path === "/two-factor-required") {
-    return session.redirect === "/two-factor-required" ? null : session.redirect ?? "/dashboard";
+    return session.redirect === "/two-factor-required" ? null : session.redirect ?? overviewPath;
   }
   // A workspace session can open the method screens. Enrollment APIs still require their own proofs.
   return session.redirect === "/onboarding" || session.redirect === "/sign-in" ? session.redirect : null;

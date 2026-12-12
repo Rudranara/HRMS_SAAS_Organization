@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import { signInAccountLimiter, signInLimiter, totpConfirmAccountLimiter, totpConfirmLimiter, totpSetupLimiters, totpStatusLimiter } from "../../middleware/rate-limit.middleware.js";
 import { ApiError } from "../../utils/api-error.js";
 import { sendSuccess } from "../../utils/api-response.js";
+import { finishTotpSetup, signInTotpCookie, signInTotpCookieOptions } from "../sign-in/sign-in-totp.js";
 import { onboardingCookie, onboardingCookieOptions } from "./onboarding-credential.js";
 import { totpUnavailable } from "./totp-challenge.js";
 import { confirmTotp, resolveTotpContext, resumeTotp, startTotp, totpStatus } from "./totp-enrollment.service.js";
@@ -84,8 +85,11 @@ router.post("/enrollment/confirm", totpConfirmLimiter, totpConfirmAccountLimiter
 
 router.post("/recovery-codes/complete", totpStatusLimiter, async (req, res) => {
   z.strictObject({}).parse(req.body);
-  await completeRecoveryCodes(res.locals.totpContext, req.cookies[recoveryNoticeCookie], req.get("User-Agent"));
-  sendSuccess(res, "Recovery code setup complete.", null);
+  const context = res.locals.totpContext;
+  await completeRecoveryCodes(context, req.cookies[recoveryNoticeCookie], req.get("User-Agent"));
+  const pending = await finishTotpSetup(context.email, context.onboardingBinding);
+  if (pending) res.cookie(signInTotpCookie, pending.token, { ...signInTotpCookieOptions, maxAge: pending.maxAge });
+  sendSuccess(res, "Recovery code setup complete.", pending ? { next: "verify-passkey" } : null);
 });
 
 const handleEnrollmentError: ErrorRequestHandler = (error, _req, _res, next) => {
