@@ -4,7 +4,12 @@ import { twoFactorRequiredPath } from "./sign-in-flow";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
-export type Profile = { firstName: string | null; lastName: string | null; email: string };
+export type Profile = {
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
+  organization: { name: string; industry: string | null; country: string | null; timeZone: string | null; currency: string | null };
+};
 type AccountSession =
   | { profile: Profile; redirect?: never }
   | { profile?: never; redirect: "/sign-in" | "/onboarding" | typeof twoFactorRequiredPath };

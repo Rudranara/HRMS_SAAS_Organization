@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { primaryActionClass, textActionClass } from "@/components/account-ui";
 import { VerificationCodeInput, verificationCodeLength } from "@/components/verification-code-input";
-import { getSignInNext, resumeSignIn } from "../../sign-in-flow";
+import { getSignInNext, overviewPath, resumeSignIn } from "../../sign-in-flow";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const unavailable = "SMS verification is temporarily unavailable. Use another method to sign in.";
@@ -188,7 +188,7 @@ export function SmsVerificationFields() {
       const { response, result } = await request("/verify", controller.signal, { code });
       if (controller.signal.aborted) return;
       if (response.ok && result?.success === true) {
-        let destination = "/dashboard";
+        let destination = overviewPath;
         try {
           destination = resumeSignIn(getSignInNext(result)) ?? destination;
         } catch {

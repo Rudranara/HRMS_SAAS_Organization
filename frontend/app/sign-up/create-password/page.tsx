@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "Set a password for your HRMS Cloud account.",
 };
 
+export const instant = false;
+
 export default function CreatePasswordPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

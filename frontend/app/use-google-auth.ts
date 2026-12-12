@@ -9,8 +9,8 @@ const googleFeedback = new Map([
   ["failed", "We couldn’t complete Google authorization. Try again shortly."],
   ["identity", "We couldn’t verify your Google identity. Try again."],
   ["email", "Choose a verified Gmail or Google Workspace account."],
-  ["existing", "An account with this email already exists. Sign in to your existing account."],
-  ["unlinked", "We couldn’t sign you in with this Google account. If you’re new to HRMS Cloud, use Sign up."],
+  ["existing", "This email is already registered. Sign in using your original method. If you signed up with email and forgot your password, use Forgot password."],
+  ["unlinked", "This Google account isn’t linked to an HRMS account. If you already have an account, sign in with your password or a registered passkey. New users can sign up with Google."],
 ]);
 
 function subscribeToCallback(update: () => void) {

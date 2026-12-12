@@ -7,6 +7,8 @@ export const metadata: Metadata = {
   description: "Create a new password for your verified HRMS Cloud account.",
 };
 
+export const instant = false;
+
 export default function NewPasswordPage() {
   return (
     <>

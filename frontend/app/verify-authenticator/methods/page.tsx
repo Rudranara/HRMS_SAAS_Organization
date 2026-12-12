@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   description: "Choose a method to verify your identity and continue signing in.",
 };
 
+export const instant = false;
+
 export default function VerificationMethodsPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

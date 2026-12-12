@@ -4,6 +4,7 @@ import {
   browserSupportsWebAuthn, startRegistration, WebAuthnAbortService, type PublicKeyCredentialCreationOptionsJSON,
 } from "@simplewebauthn/browser";
 import Link from "next/link";
+import { overviewPath } from "../../sign-in-flow";
 import { useEffect, useRef, useState } from "react";
 import { primaryActionClass, textActionClass } from "@/components/account-ui";
 import { PasskeyRequestError, passkeyFeedback, passkeyRequest } from "../../passkey-request";
@@ -84,7 +85,7 @@ export function CreatePasskeyButton() {
   return (
     <>
       {state === "complete" ? (
-        <Link href="/dashboard" className={`mt-6 ${primaryActionClass}`}>Continue</Link>
+        <Link href={overviewPath} className={`mt-6 ${primaryActionClass}`}>Continue</Link>
       ) : state !== "authenticator-required" ? (
         <button
           type="button"

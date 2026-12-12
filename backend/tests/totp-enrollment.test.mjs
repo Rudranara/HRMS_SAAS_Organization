@@ -400,7 +400,10 @@ test("password sign-in waits for the authenticator and consumes each code and ch
   const signedInSession = signedInCookie.split(";")[0];
   const profile = await fetch(profileUrl, { headers: { Cookie: signedInSession } });
   assert.equal(profile.headers.get("cache-control"), "no-store");
-  assert.deepEqual((await profile.json()).data, { firstName: null, lastName: null, email: owner.email });
+  assert.deepEqual((await profile.json()).data, {
+    firstName: null, lastName: null, email: owner.email,
+    organization: { name: "TOTP test", industry: null, country: null, timeZone: null, currency: null },
+  });
   const logoutUrl = base.replace(/\/totp$/, "/logout");
   const logout = (requestOrigin) => fetch(logoutUrl, {
     method: "POST", headers: { Origin: requestOrigin, Cookie: signedInSession },

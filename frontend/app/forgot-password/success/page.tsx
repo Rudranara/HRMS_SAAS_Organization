@@ -7,6 +7,8 @@ export const metadata: Metadata = {
   description: "Your password has been updated. Sign in with your new password to continue.",
 };
 
+export const instant = false;
+
 export default function PasswordResetSuccessPage() {
   return (
     <div className="row-start-3 w-full max-w-[22rem] self-center justify-self-center md:row-start-2">

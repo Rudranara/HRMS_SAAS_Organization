@@ -1,5 +1,6 @@
 export const signInVerificationPath = "/verify-authenticator";
 export const twoFactorRequiredPath = "/two-factor-required";
+export const overviewPath = "/overview";
 
 export function getSignInNext(result: unknown) {
   if (!result || typeof result !== "object" || !("data" in result)) return;

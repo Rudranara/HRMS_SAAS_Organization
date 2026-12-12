@@ -9,6 +9,9 @@ export const metadata: Metadata = {
   description: "Your HRMS Cloud account is ready.",
 };
 
+// The welcome screen waits for the browser’s verified signup session.
+export const instant = false;
+
 export default function SignupSuccessPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

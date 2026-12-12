@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "Verify sign-in with your authenticator app.",
 };
 
+export const instant = false;
+
 export default function VerifyAuthenticatorPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

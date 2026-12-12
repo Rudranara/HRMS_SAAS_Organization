@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   description: "Verify your identity with a passkey.",
 };
 
+export const instant = false;
+
 export default function PasskeyVerificationPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

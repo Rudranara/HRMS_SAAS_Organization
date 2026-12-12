@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   description: "Sign in with one of your saved recovery codes.",
 };
 
+export const instant = false;
+
 export default function RecoveryCodePage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

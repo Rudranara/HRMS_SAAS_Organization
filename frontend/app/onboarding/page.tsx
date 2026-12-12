@@ -8,6 +8,9 @@ export const metadata: Metadata = {
   description: "Enter your organization details to set up your HRMS Cloud workspace.",
 };
 
+// Organization setup waits for the current account session to be checked.
+export const instant = false;
+
 export default function OnboardingPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

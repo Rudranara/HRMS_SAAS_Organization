@@ -28,6 +28,8 @@ const benefits = [
   },
 ];
 
+export const instant = false;
+
 export default function PasskeySetupPage() {
   return (
     <AccountLayout footer={<AccountFooter compact />}>

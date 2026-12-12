@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { QuickAccountOptions } from "@/components/account-providers";
 import { AccountCheckbox, EmailIcon, fieldClass, focusClass, inputClass, primaryActionClass, SignInDivider, textActionClass } from "@/components/account-ui";
 import { passkeyFeedback, passkeyRequest } from "../passkey-request";
-import { getSignInNext, resumeSignIn, signInVerificationPath } from "../sign-in-flow";
+import { getSignInNext, overviewPath, resumeSignIn, signInVerificationPath } from "../sign-in-flow";
 import { useGoogleAuth } from "../use-google-auth";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
@@ -56,7 +56,7 @@ export function SignInForm() {
       if (controller.signal.aborted) return;
       const passwordInput = form?.querySelector<HTMLInputElement>("#sign-in-password");
       if (passwordInput) passwordInput.value = "";
-      router.replace(resumeSignIn(getSignInNext(result)) ?? "/dashboard");
+      router.replace(resumeSignIn(getSignInNext(result)) ?? overviewPath);
     } catch (error) {
       if (controller.signal.aborted) return;
       const name = error instanceof Error ? error.name : "";
@@ -110,7 +110,7 @@ export function SignInForm() {
         if (next === "verify-authenticator") {
           router.replace(signInVerificationPath);
         } else {
-          router.replace(resumeSignIn(next) ?? "/dashboard");
+          router.replace(resumeSignIn(next) ?? overviewPath);
         }
       } else {
         const message = response.status === 401 || response.status === 422

@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AccountCheckbox, focusClass, primaryActionClass, textActionClass } from "@/components/account-ui";
-import { markRecoverySetupComplete, takeRecoveryCodes } from "./recovery-code-handoff";
+import { overviewPath, signInVerificationPath } from "../../sign-in-flow";
+import { takeRecoveryCodes } from "./recovery-code-handoff";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
@@ -82,8 +83,7 @@ export function RecoveryCodes() {
         return;
       }
       completed = true;
-      markRecoverySetupComplete();
-      router.replace("/onboarding/success");
+      router.replace(result.data?.next === "verify-passkey" ? `${signInVerificationPath}/passkey` : overviewPath);
     } catch {
       if (!request.signal.aborted) setContinueError(fallback);
     } finally {

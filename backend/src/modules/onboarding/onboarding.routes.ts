@@ -48,7 +48,7 @@ router.get("/profile", async (req, res) => {
     select: {
       firstName: true, lastName: true, email: true,
       onboardingSetupOnly: true,
-      organization: { select: { id: true } },
+      organization: { select: { name: true, industry: true, country: true, timeZone: true, currency: true } },
       totpEnrollment: { select: { id: true } },
     },
   });
@@ -63,7 +63,9 @@ router.get("/profile", async (req, res) => {
   }
   if (profile.onboardingSetupOnly) throw sessionRequired();
 
-  sendSuccess(res, "Account profile.", { firstName: profile.firstName, lastName: profile.lastName, email: profile.email });
+  sendSuccess(res, "Account profile.", {
+    firstName: profile.firstName, lastName: profile.lastName, email: profile.email, organization: profile.organization,
+  });
 });
 
 router.post("/logout", async (req, res) => {
