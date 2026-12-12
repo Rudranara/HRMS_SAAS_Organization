@@ -54,9 +54,11 @@ export function VerificationMethods() {
   if (!availability) {
     return <p className="mt-6 text-sm" role="status">{error || "Checking available methods…"}</p>;
   }
-  const availableMethods = methods.filter(({ href }) =>
-    href === "/verify-authenticator/passkey" ? availability.hasPasskey : !availability.passkeyOnly
-  );
+  const availableMethods = methods.filter(({ href }) => {
+    if (href === "/verify-authenticator/passkey") return availability.hasPasskey;
+    if (href === "/verify-authenticator/email" && availability.emailUnavailable) return false;
+    return !availability.passkeyOnly;
+  });
   if (availableMethods.length === 0) {
     return <p className="mt-6 text-sm" role="status">This sign-in has no available verification methods.</p>;
   }
@@ -85,7 +87,7 @@ export function VerificationMethods() {
       ))}
     </ul>
     <p className="mt-6 text-center text-xs leading-4 text-[#5f5f5f]">
-      {availability.passkeyOnly ? "If your usual passkey is unavailable, use another passkey registered to this account." : (
+      {availability.passkeyOnly ? "If your usual passkey is unavailable, use another passkey registered to this account." : !availability.emailUnavailable && (
         <>Can&apos;t access any of these methods?{" "}
           <Link href="/forgot-password" className={`font-medium ${textActionClass}`}>Recover your account</Link>
         </>

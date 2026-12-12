@@ -7,9 +7,11 @@ import emailVerificationRoutes from "../modules/email-verification/email-verific
 import signupPasswordRoutes from "../modules/signup/signup-password.routes.js";
 import signupDetailsRoutes from "../modules/signup/signup-details.routes.js";
 import onboardingRoutes from "../modules/onboarding/onboarding.routes.js";
+import googleSignupRoutes from "../modules/google-signup/google-signup.routes.js";
 
 const router = Router();
 
+router.use("/auth/google", googleSignupRoutes);
 router.use("/sign-in", signInRoutes);
 router.use("/password-reset", passwordResetRoutes);
 router.use("/signup/email", emailVerificationRoutes);

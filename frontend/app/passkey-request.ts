@@ -3,6 +3,7 @@ export const passkeyApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/
 export type SignInMethodAvailability = { data: {
   passkeyOnly: boolean;
   hasPasskey: boolean;
+  emailUnavailable?: boolean;
 } };
 
 export class PasskeyRequestError extends Error {

@@ -26,7 +26,7 @@ const expired = () => failure("This setup has expired. Start again to get a new 
 const exhausted = () => failure("Too many incorrect codes. Restart setup to get a new code.", 429, "TOTP_ATTEMPTS_EXHAUSTED");
 const reauthenticate = () => failure("Confirm your password to set up an authenticator.", 401, "TOTP_REAUTH_REQUIRED");
 
-type EnrollmentAccount = { email: string; passwordHash: string; onboardingExpiresAt: Date };
+type EnrollmentAccount = { email: string; passwordHash: string | null; onboardingExpiresAt: Date };
 export type TotpContext = EnrollmentAccount & { onboardingBinding: string; accountBinding: string };
 
 export async function resolveTotpContext(cookie: unknown): Promise<TotpContext> {
@@ -110,7 +110,7 @@ async function setupPayload(challenge: TotpChallenge, secret: string, email: str
 }
 
 export async function startTotp(context: TotpContext, password: string | undefined, restart: boolean) {
-  if (password !== undefined && !await verify(context.passwordHash, password)) {
+  if (password !== undefined && (!context.passwordHash || !await verify(context.passwordHash, password))) {
     throw reauthenticate();
   }
 

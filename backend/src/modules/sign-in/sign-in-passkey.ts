@@ -44,6 +44,7 @@ export function getPasskeyAvailability(pending: PendingSignIn) {
     });
     return {
       passkeyOnly: !pending.challenge.enrollmentId,
+      ...(pending.challenge.primary === "google" && { emailUnavailable: true }),
       hasPasskey: Boolean(passkey),
     };
   });

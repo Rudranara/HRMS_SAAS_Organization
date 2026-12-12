@@ -2,7 +2,7 @@ import { createHmac, randomInt, randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import { prisma } from "../../database/prisma.js";
 import { ApiError } from "../../utils/api-error.js";
-import { withSignInFactor, type PendingSignIn } from "../sign-in/sign-in-totp.js";
+import { signInBinding, withSignInFactor, type PendingSignIn } from "../sign-in/sign-in-totp.js";
 import { digitalSmsConfiguration, submitDigitalSms } from "./digital-sms.js";
 import { finishSmsSubmission, readSmsChallenge, reserveSmsCode, verifySmsCode } from "./sms-challenge.js";
 
@@ -14,11 +14,9 @@ function indianMobile(phone: string | null) {
 export async function getSmsAccountPhone({ challenge }: PendingSignIn) {
   const account = await prisma.signupPassword.findUnique({
     where: { email: challenge.email, detailsCompletedAt: { not: null } },
-    select: { passwordHash: true, phoneNumber: true, totpEnrollment: { select: { id: true } } },
+    select: { passwordHash: true, googleSubject: true, phoneNumber: true, totpEnrollment: { select: { id: true } } },
   });
-  // Match the existing pending sign-in binding without modifying authenticator verification.
-  const binding = account && createHmac("sha256", Buffer.from(env.EMAIL_OTP_HASH_KEY, "hex"))
-    .update("hrms:sign-in-totp:password:v1\0").update(account.passwordHash).digest("hex");
+  const binding = account && signInBinding(account, challenge.primary);
   if (!account || binding !== challenge.passwordBinding || account.totpEnrollment?.id !== challenge.enrollmentId) {
     throw new ApiError("This verification session expired. Sign in again to continue.", 401, undefined, {
       code: "SIGN_IN_TOTP_SESSION_REQUIRED",

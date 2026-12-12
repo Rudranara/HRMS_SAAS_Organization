@@ -43,20 +43,22 @@ const quickSignInProviders = [
   sharedProviders.microsoft,
 ];
 
-export function QuickAccountOptions({ action = "Sign in", onStatus }: {
+export function QuickAccountOptions({ action = "Sign in", onStatus, onGoogleAuth, googlePending }: {
   action?: "Sign in" | "Sign up";
   onStatus: (message: string) => void;
+  onGoogleAuth?: () => void;
+  googlePending?: boolean;
 }) {
   const optionClass = `grid h-11 cursor-pointer place-items-center rounded-md hover:opacity-80 ${focusClass}`;
 
   return (
     <div role="group" aria-label={action === "Sign in" ? "Other sign-in methods" : "Other sign-up options"} className="mt-[1.375rem] grid grid-cols-4 gap-2">
       {quickSignInProviders.map(({ name, className, icon }) => (
-        <button key={name} type="button" aria-label={`${action} with ${name}`} onClick={() => onStatus(`${name} ${action.toLowerCase().replace(" ", "-")} is not available yet.`)} className={`${optionClass} ${className}`}>
+        <button key={name} type="button" aria-label={`${action} with ${name}`} disabled={name === "Google" && Boolean(googlePending)} aria-busy={name === "Google" && googlePending ? true : undefined} onClick={name === "Google" && onGoogleAuth ? onGoogleAuth : () => onStatus(`${name} ${action.toLowerCase().replace(" ", "-")} is not available yet.`)} className={`${optionClass} ${className}`}>
           {icon}
         </button>
       ))}
-      <Link href="/sign-in/more-options" aria-label="More sign-in options" className={`${optionClass} border border-[#dedede]`}>
+      <Link href={action === "Sign up" ? "/sign-up/more-options" : "/sign-in/more-options"} aria-label={action === "Sign up" ? "More sign-up options" : "More sign-in options"} className={`${optionClass} border border-[#dedede]`}>
         <svg aria-hidden="true" className="size-4" viewBox="0 0 16 16" fill="currentColor">
           <circle cx="2.5" cy="8" r="1.5" />
           <circle cx="8" cy="8" r="1.5" />

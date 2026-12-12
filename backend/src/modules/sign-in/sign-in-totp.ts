@@ -18,6 +18,7 @@ const challengeSchema = z.object({
   email: z.email(),
   enrollmentId: z.uuid().optional(),
   verifiedEnrollmentId: z.uuid().optional(),
+  primary: z.literal("google").optional(),
   passwordBinding: z.string().regex(/^[a-f0-9]{64}$/),
   next: signInDestination,
 });
@@ -51,9 +52,13 @@ function challengeKey(token: string) {
   return redisKey("session", `sign-in-totp:${createHash("sha256").update(token).digest("hex")}`);
 }
 
-function passwordBinding(passwordHash: string) {
+type PrimaryCredentials = { passwordHash?: string | null; googleSubject?: Uint8Array | null };
+
+export function signInBinding(account: PrimaryCredentials, primary?: "google") {
+  const credential = primary === "google" ? account.googleSubject : account.passwordHash;
+  if (!credential) return null;
   return createHmac("sha256", Buffer.from(env.EMAIL_OTP_HASH_KEY, "hex"))
-    .update("hrms:sign-in-totp:password:v1\0").update(passwordHash).digest("hex");
+    .update(`hrms:sign-in-totp:${primary ?? "password"}:v1\0`).update(credential).digest("hex");
 }
 
 async function redisCommand<T>(args: string[]) {
@@ -65,8 +70,8 @@ async function redisCommand<T>(args: string[]) {
 }
 
 export async function lockAccount(tx: Prisma.TransactionClient, email: string) {
-  const [account] = await tx.$queryRaw<{ passwordHash: string }[]>`
-    SELECT passwordHash FROM signup_passwords
+  const [account] = await tx.$queryRaw<{ passwordHash: string | null; googleSubject: Uint8Array | null }[]>`
+    SELECT passwordHash, googleSubject FROM signup_passwords
     WHERE email = ${email} AND detailsCompletedAt IS NOT NULL FOR UPDATE`;
   return account;
 }
@@ -77,10 +82,19 @@ async function issueCredential(tx: Prisma.TransactionClient, email: string, setu
   return onboarding;
 }
 
-export async function beginSignIn(email: string, passwordHash: string, next: SignInDestination) {
+export function beginSignIn(email: string, passwordHash: string, next: SignInDestination) {
+  return beginPrimarySignIn(email, { passwordHash }, next);
+}
+
+export function beginGoogleSignIn(email: string, googleSubject: Uint8Array) {
+  return beginPrimarySignIn(email, { googleSubject }, undefined, "google");
+}
+
+async function beginPrimarySignIn(email: string, credential: PrimaryCredentials, next: SignInDestination, primary?: "google") {
+  const binding = signInBinding(credential, primary);
   const result = await prisma.$transaction(async (tx) => {
     const account = await lockAccount(tx, email);
-    if (!account || account.passwordHash !== passwordHash) throw challengeRequired();
+    if (!account || !binding || signInBinding(account, primary) !== binding) throw challengeRequired();
     const factor = await tx.signupTotpEnrollment.findUnique({
       where: { accountEmail: email }, select: { id: true },
     });
@@ -93,7 +107,7 @@ export async function beginSignIn(email: string, passwordHash: string, next: Sig
     }
     if (!totpConfigured()) throw unavailable();
     return { challenge: {
-      email, enrollmentId: factor.id, passwordBinding: passwordBinding(passwordHash), next,
+      email, enrollmentId: factor.id, primary, passwordBinding: binding, next,
     } };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
@@ -128,9 +142,9 @@ export type PendingSignIn = Awaited<ReturnType<typeof readSignInTotp>>;
 export async function getSignInMaskedPhone({ challenge }: PendingSignIn) {
   const account = await prisma.signupPassword.findUnique({
     where: { email: challenge.email, detailsCompletedAt: { not: null } },
-    select: { passwordHash: true, phoneNumber: true, totpEnrollment: { select: { id: true } } },
+    select: { passwordHash: true, googleSubject: true, phoneNumber: true, totpEnrollment: { select: { id: true } } },
   });
-  if (!account || passwordBinding(account.passwordHash) !== challenge.passwordBinding ||
+  if (!account || signInBinding(account, challenge.primary) !== challenge.passwordBinding ||
       account.totpEnrollment?.id !== challenge.enrollmentId) throw challengeRequired();
 
   const phone = account.phoneNumber;
@@ -150,7 +164,7 @@ export function withCurrentSignInAccount<T>(
 ) {
   return prisma.$transaction(async (tx) => {
     const account = await lockAccount(tx, challenge.email);
-    if (!account || passwordBinding(account.passwordHash) !== challenge.passwordBinding) throw challengeRequired();
+    if (!account || signInBinding(account, challenge.primary) !== challenge.passwordBinding) throw challengeRequired();
     return operation(tx);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 8000 });
 }

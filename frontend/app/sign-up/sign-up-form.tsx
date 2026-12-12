@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
-import { AccountLegalButton } from "@/components/account-footer";
+import { SignupConsent } from "@/components/account-footer";
 import { QuickAccountOptions } from "@/components/account-providers";
 import {
-  AccountCheckbox,
   EmailIcon,
   fieldClass,
   inputClass,
@@ -17,6 +16,8 @@ import {
 import { TurnstileWidget, type TurnstileWidgetHandle } from "./turnstile-widget";
 import { emailVerificationError, parseChallenge, postEmailVerification, storeChallenge, useEmailRetryDelay, withDeliveryReference } from "./email-verification";
 
+import { useGoogleAuth } from "../use-google-auth";
+
 export function SignUpForm() {
   const router = useRouter();
   const [status, setStatus] = useState("");
@@ -25,6 +26,7 @@ export function SignUpForm() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const { startGoogleAuth, googlePending, callbackFeedback } = useGoogleAuth(setStatus);
   const emailInput = useRef<HTMLInputElement>(null);
   const widget = useRef<TurnstileWidgetHandle>(null);
   const submissionInProgress = useRef(false);
@@ -121,20 +123,7 @@ export function SignUpForm() {
 
         <TurnstileWidget ref={widget} onTokenChange={setToken} />
 
-        <div className="mt-4 flex items-start gap-2.5 text-xs leading-5 text-[#5f5f5f]">
-          <div className="pt-0.5"><AccountCheckbox id="accept-terms" aria-labelledby="terms-consent" required onChange={(event) => setTermsAccepted(event.currentTarget.checked)} /></div>
-          <p id="terms-consent">
-            <label htmlFor="accept-terms" className="cursor-pointer">I agree to the</label>{" "}
-            <AccountLegalButton document="Terms of Service" onStatus={setStatus} />
-            <label htmlFor="accept-terms" className="cursor-pointer"> and acknowledge that I have read and understood the </label>
-            <AccountLegalButton document="Privacy Policy" onStatus={setStatus} />.
-          </p>
-        </div>
-
-        <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 text-xs leading-5 text-[#5f5f5f]">
-          <span className="pt-0.5"><AccountCheckbox /></span>
-          <span>I agree to receive product updates, newsletters, event invitations, and promotional offers from My Attendance via email. I can unsubscribe at any time.</span>
-        </label>
+        <SignupConsent onTermsChange={setTermsAccepted} onStatus={setStatus} />
 
         <button type="submit" disabled={!canContinue} className={`mt-6 ${primaryActionClass} disabled:cursor-not-allowed disabled:bg-[#e1e1e1] disabled:text-[#696969]`}>
           Continue
@@ -147,12 +136,12 @@ export function SignUpForm() {
       </p>
 
       <SignInDivider className="mt-5" />
-      <QuickAccountOptions action="Sign up" onStatus={setStatus} />
+      <QuickAccountOptions action="Sign up" onStatus={setStatus} onGoogleAuth={startGoogleAuth} googlePending={googlePending} />
 
       <p className="mt-3 text-center text-xs leading-5">
         <button type="button" onClick={() => setStatus("Account setup help is not available yet.")} className={`font-bold ${textActionClass}`}>Need help getting started?</button>
       </p>
-      <p role="status" className="text-center text-xs leading-5 text-[#5f5f5f] not-empty:mt-2">{status}</p>
+      <p role="status" className="text-center text-xs leading-5 text-[#5f5f5f] not-empty:mt-2">{status || callbackFeedback}</p>
       {retrySeconds > 0 && <p className="text-center text-xs leading-5 text-[#5f5f5f]">Try again in {retrySeconds}s.</p>}
     </div>
   );

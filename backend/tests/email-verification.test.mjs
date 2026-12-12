@@ -189,6 +189,9 @@ await test("blocks completed emails after Turnstile and lets unfinished signups 
     const draft = await start(draftEmail);
     assert.equal(draft.status, 201);
     const { data: draftChallenge } = await draft.json();
+    const { createdAt: acceptedAt } = await prisma.emailVerificationChallenge.findUniqueOrThrow({ where: { id: draftChallenge.id } });
+    await liftCooldown(draftEmail);
+    assert.equal((await post(`/email/${draftChallenge.id}/resend`, {})).status, 204);
     const { token } = await confirmEmailVerification(draftChallenge.id, sentCode());
     const password = `Test1!${randomUUID()}`;
     const body = { password, confirmation: password };
@@ -197,6 +200,7 @@ await test("blocks completed emails after Turnstile and lets unfinished signups 
     assert.equal(resumed.status, 204);
     const savedDraft = await prisma.signupPassword.findUniqueOrThrow({ where: { email: draftEmail } });
     assert.ok(await verify(savedDraft.passwordHash, password));
+    assert.deepEqual(savedDraft.termsPrivacyAcceptedAt, acceptedAt);
 
     await liftCooldown(draftEmail);
     const restartedDraft = await start(draftEmail);
@@ -210,7 +214,9 @@ await test("blocks completed emails after Turnstile and lets unfinished signups 
     const blocked = await post("/password", body, `hrms_signup_verification=${spare.token}`);
     assert.equal(blocked.status, 409);
     assert.deepEqual(await blocked.json(), duplicateFeedback);
-    assert.equal((await prisma.signupPassword.findUniqueOrThrow({ where: { email: draftEmail } })).passwordHash, savedDraft.passwordHash);
+    const finishedDraft = await prisma.signupPassword.findUniqueOrThrow({ where: { email: draftEmail } });
+    assert.equal(finishedDraft.passwordHash, savedDraft.passwordHash);
+    assert.deepEqual(finishedDraft.termsPrivacyAcceptedAt, acceptedAt);
   } finally {
     siteverify.mock.restore();
     server.close();
@@ -368,11 +374,13 @@ await test("HTTP verification issues a scoped HttpOnly credential and consumptio
     assert.ok(cookie.includes("HttpOnly") && cookie.includes("SameSite=Lax") && cookie.includes("Path=/api/v1/signup"));
     const token = /^hrms_signup_verification=([^;]+)/.exec(cookie)?.[1];
     assert.ok(token);
+    const { createdAt } = await prisma.emailVerificationChallenge.findUniqueOrThrow({ where: { id } });
+    const registration = { email, termsPrivacyAcceptedAt: createdAt };
     await assert.rejects(prisma.$transaction(async tx => {
-      assert.equal(await consumeRegistrationCredential(tx, token), email);
+      assert.deepEqual(await consumeRegistrationCredential(tx, token), registration);
       throw new Error("fixture registration rolled back");
     }), /fixture registration rolled back/);
-    assert.equal(await prisma.$transaction(tx => consumeRegistrationCredential(tx, token)), email);
+    assert.deepEqual(await prisma.$transaction(tx => consumeRegistrationCredential(tx, token)), registration);
     await assert.rejects(prisma.$transaction(tx => consumeRegistrationCredential(tx, token)), withCode("EMAIL_VERIFICATION_REQUIRED"));
     assert.equal((await fetch(`${base}/turnstile/verify`, { method: "POST" })).status, 404);
     assert.equal(safeRequestPath(`${base}/signup/email/${id}/verify?secret=hidden`), `${base}/signup/email/:challenge/verify`);
@@ -391,6 +399,7 @@ await test("rejects an expired registration credential", async () => {
 await test("completes signup and sends one welcome email to the verified address", async () => {
   const email = newEmail();
   const { id } = await startEmailVerification(email);
+  const { createdAt: acceptedAt } = await prisma.emailVerificationChallenge.findUniqueOrThrow({ where: { id } });
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = `http://127.0.0.1:${server.address().port}/api/v1/signup`;
@@ -415,20 +424,24 @@ await test("completes signup and sends one welcome email to the verified address
 
   try {
     assert.equal((await save()).status, 401);
+    assert.equal((await fetch(`${base}/password/status`)).status, 401);
     const verified = await fetch(`${base}/email/${id}/verify`, {
       method: "POST", headers, body: JSON.stringify({ code: sentCode() }),
     });
     assert.equal(verified.status, 204);
     const [cookie] = verified.headers.getSetCookie()[0].split(";");
+    assert.equal((await fetch(`${base}/password/status`, { headers: { Cookie: cookie } })).status, 204);
     assert.equal((await save(cookie, `${password}!`)).status, 422);
 
     const results = await Promise.all([save(cookie), save(cookie)]);
     assert.deepEqual(results.map(({ status }) => status).sort(), [204, 401]);
+    assert.equal((await fetch(`${base}/password/status`, { headers: { Cookie: cookie } })).status, 401);
     const cookies = results.find(({ status }) => status === 204).headers.getSetCookie();
     assert.ok(cookies.some((value) => value.startsWith("hrms_signup_verification=;")));
-    const { passwordHash } = await prisma.signupPassword.findUniqueOrThrow({ where: { email } });
+    const { passwordHash, termsPrivacyAcceptedAt } = await prisma.signupPassword.findUniqueOrThrow({ where: { email } });
     assert.match(passwordHash, /^\$argon2id\$/);
     assert.ok(await verify(passwordHash, password));
+    assert.deepEqual(termsPrivacyAcceptedAt, acceptedAt);
 
     assert.equal((await saveDetails()).status, 401);
     assert.equal((await saveDetails(cookie)).status, 401);
@@ -448,6 +461,7 @@ await test("completes signup and sends one welcome email to the verified address
     assert.equal(account.lastName, personalDetails.lastName);
     assert.equal(account.phoneNumber, personalDetails.phoneNumber);
     assert.ok(account.detailsCompletedAt);
+    assert.deepEqual(account.termsPrivacyAcceptedAt, acceptedAt);
     assert.equal(account.detailsTokenHash, null);
     assert.equal(messages.length, emailCountBeforeDetails + 1);
     const welcome = messages.at(-1);
@@ -625,6 +639,9 @@ await test("resets a completed account with a verified, single-use reset credent
     const newPassword = { password, confirmation: password };
     const [resetCookie] = cookie.split(";");
     assert.equal((await post(passwordPath, newPassword)).status, 401);
+    assert.equal((await fetch(`${base}${passwordPath}/status`)).status, 401);
+    const resetStatus = () => fetch(`${base}${passwordPath}/status`, { headers: { Cookie: resetCookie } });
+    assert.equal((await resetStatus()).status, 204);
     assert.equal((await post(passwordPath, { ...newPassword, confirmation: "different" }, resetCookie)).status, 422);
     const grant = await prisma.emailVerificationChallenge.findUniqueOrThrow({ where: { id: data.id } });
     await prisma.emailVerificationChallenge.update({ where: { id: data.id }, data: { registrationExpiresAt: new Date(0) } });
@@ -642,6 +659,7 @@ await test("resets a completed account with a verified, single-use reset credent
     const emailsBeforeUpdate = messages.length;
     const outcomes = await Promise.all([post(passwordPath, newPassword, resetCookie), post(passwordPath, newPassword, resetCookie)]);
     assert.deepEqual(outcomes.map(({ status }) => status).sort(), [204, 401]);
+    assert.equal((await resetStatus()).status, 401);
     assert.match(outcomes.find(({ status }) => status === 204).headers.get("Set-Cookie"), /^hrms_password_reset_verification=;/);
     assert.equal((await post(passwordPath, newPassword, otherResetCookie)).status, 401);
     assert.equal(messages.length, emailsBeforeUpdate + 1);
