@@ -10,6 +10,7 @@ after(() => fixture.close());
 const signInPath = "/sign-in/totp";
 const registerPath = "/onboarding/passkey";
 const credentialsPath = `${signInPath}/passkey`;
+const discoveryPath = "/sign-in/passkey";
 const hash = (input) => createHash("sha256").update(input).digest();
 
 async function request(path, cookie, body, requestOrigin = origin) {
@@ -22,10 +23,10 @@ async function request(path, cookie, body, requestOrigin = origin) {
   return { status: response.status, cookies, ...await response.json() };
 }
 
-async function pending(owner, next, passkeyOnly = false) {
+async function pending(owner, next) {
   const result = await request("/sign-in", null, { email: owner.email, password: owner.password, continue: next });
   assert.equal(result.status, 200);
-  assert.equal(result.data.next, passkeyOnly ? "verify-passkey" : "verify-authenticator");
+  assert.equal(result.data.next, "verify-authenticator");
   return result.cookies.find((cookie) => cookie.startsWith("hrms_sign_in_totp="));
 }
 
@@ -113,6 +114,20 @@ function verify(cookie, data, device, variants) {
   });
 }
 
+async function discover(cookie) {
+  const result = await request(discoveryPath + "/options", cookie, {});
+  assert.equal(result.status, 200);
+  assert.equal(result.data.options.userVerification, "required");
+  assert.equal(result.data.options.allowCredentials?.length ?? 0, 0);
+  return { ...result.data, cookie: result.cookies.find((value) => value.startsWith("hrms_passwordless_passkey=")) };
+}
+
+function verifyDiscovery(attempt, device, variants, cookie = attempt.cookie) {
+  return request(discoveryPath + "/verify", cookie, {
+    ceremonyId: attempt.ceremonyId, response: device.assertion(attempt.options, variants),
+  });
+}
+
 test("initial enrollment needs recent primary proof and a workspace but can start without TOTP", async () => {
   const owner = await fixture.account(false);
   const bare = `hrms_workspace_onboarding=${owner.onboarding}`;
@@ -128,7 +143,11 @@ test("initial enrollment needs recent primary proof and a workspace but can star
   assert.equal((await request(registerPath + "/options", bare, {})).code, "PASSKEY_REAUTH_REQUIRED");
 
   const incomplete = await fixture.account(false, false);
-  const noWorkspace = await authorizeEnrollment(incomplete);
+  const setup = await request("/sign-in", null, { email: incomplete.email, password: incomplete.password, continue: "passkey" });
+  assert.equal(setup.status, 200);
+  assert.equal(setup.data.next, "onboarding");
+  const noWorkspace = setup.cookies.join("; ");
+  assert.equal((await request("/onboarding/profile", noWorkspace)).code, "WORKSPACE_REQUIRED");
   assert.equal((await request(registerPath + "/options", noWorkspace, {})).code, "PASSKEY_WORKSPACE_REQUIRED");
   const other = await fixture.account(false);
   const otherGrant = (await authorizeEnrollment(other)).split("; ").find((value) => value.startsWith("hrms_passkey_enrollment="));
@@ -141,13 +160,41 @@ test("initial enrollment needs recent primary proof and a workspace but can star
   })).code, "PASSKEY_REAUTH_REQUIRED");
   assert.equal(await fixture.prisma.signupTotpEnrollment.count({ where: { accountEmail: owner.email } }), 0);
 
-  const signedIn = await pending(owner, undefined, true);
+  const incompleteSignIn = await request("/sign-in", null, { email: owner.email, password: owner.password });
+  assert.equal(incompleteSignIn.data.next, "two-factor-required");
+  const setupSession = incompleteSignIn.cookies.find((value) => value.startsWith("hrms_workspace_onboarding="));
+  assert.equal((await request("/onboarding/profile", setupSession)).code, "TWO_FACTOR_SETUP_REQUIRED");
+  const enrollment = await request("/onboarding/totp/enrollment", setupSession, { action: "start" });
+  assert.equal(enrollment.status, 200);
+  const grant = enrollment.cookies.find((value) => value.startsWith("hrms_totp_enrollment="));
+  const confirmed = await request("/onboarding/totp/enrollment/confirm", `${setupSession}; ${grant}`, {
+    enrollmentId: enrollment.data.enrollmentId, code: await fixture.authenticatorCode(enrollment.data.manualKey, -30),
+  });
+  assert.equal(confirmed.status, 200);
+  assert.equal((await request("/onboarding/profile", setupSession)).status, 401);
+
+  await fixture.prisma.signupTotpEnrollment.update({
+    where: { accountEmail: owner.email }, data: { requiresPasskeyVerification: true },
+  });
+  const signedIn = await pending(owner);
+  assert.deepEqual((await request(signInPath, signedIn)).data, { passkeyOnly: false, hasPasskey: true });
   assert.equal((await request("/onboarding/profile", signedIn)).status, 401);
-  for (const route of ["/totp", "/totp/email/send", "/totp/email/verify", "/totp/sms/send", "/totp/sms/verify", "/totp/recovery-code"]) {
+  assert.equal((await request(signInPath + "/sms", signedIn)).status, 200);
+  for (const route of ["/totp/email/send", "/totp/email/verify", "/totp/sms/send", "/totp/sms/verify", "/totp/recovery-code"]) {
     const result = await request("/sign-in" + route, signedIn, {});
-    assert.equal(result.code, "SIGN_IN_PASSKEY_REQUIRED", route);
+    assert.equal(result.status, 422, route);
     assert.ok(!result.cookies.some((value) => value.startsWith("hrms_workspace_onboarding=")));
   }
+  const confirmation = await request(signInPath, signedIn, { code: await fixture.authenticatorCode(enrollment.data.manualKey) });
+  assert.equal(confirmation.status, 200);
+  assert.equal(confirmation.data?.next, undefined);
+  assert.ok(confirmation.cookies.includes("hrms_sign_in_totp="));
+  assert.equal((await request(signInPath, signedIn)).status, 401);
+  const verifiedCookie = confirmation.cookies.find((cookie) => cookie.startsWith("hrms_workspace_onboarding="));
+  assert.equal((await request("/onboarding/profile", verifiedCookie)).status, 200);
+  assert.equal((await request("/onboarding/profile", setupSession)).status, 401);
+  const recovery = await request(signInPath + "/recovery-code", await pending(owner), { code: confirmed.data.recoveryCodes[0] });
+  assert.equal(recovery.status, 200);
 
   const backup = authenticator();
   const second = await enroll(owner, backup, { existing: device });
@@ -156,8 +203,87 @@ test("initial enrollment needs recent primary proof and a workspace but can star
   const saved = await fixture.prisma.passkeyCredential.findMany({ where: { accountEmail: owner.email } });
   assert.equal(saved.length, 2);
   assert.ok(saved.some((row) => row.credentialId.byteLength === 1023));
-  const recovery = await pending(owner, undefined, true);
-  assert.equal((await verify(recovery, await options(recovery), backup)).status, 200);
+});
+
+test("discoverable passkeys sign in the selected account and respect workspace and signup status", async () => {
+  const alice = await fixture.account();
+  const bob = await fixture.account();
+  const aliceDevice = authenticator();
+  const aliceBackup = authenticator();
+  const bobDevice = authenticator();
+  const first = await enroll(alice, aliceDevice);
+  const backup = await enroll(alice, aliceBackup, { existing: aliceDevice });
+  const other = await enroll(bob, bobDevice);
+  assert.equal(first.options.user.id, backup.options.user.id);
+
+  for (const [owner, device, registration] of [[alice, aliceBackup, backup], [bob, bobDevice, other]]) {
+    const result = await verifyDiscovery(await discover(), device, { userHandle: registration.options.user.id });
+    assert.equal(result.status, 200, JSON.stringify(result));
+    const session = result.cookies.find((value) => value.startsWith("hrms_workspace_onboarding="));
+    assert.equal((await request("/onboarding/profile", session)).data.email, owner.email);
+  }
+
+  await fixture.prisma.signupTotpEnrollment.delete({ where: { accountEmail: alice.email } });
+  const requiresSetup = await verifyDiscovery(await discover(), aliceBackup, { userHandle: backup.options.user.id });
+  assert.equal(requiresSetup.status, 200);
+  assert.equal(requiresSetup.data.next, "two-factor-required");
+  const setupCookie = requiresSetup.cookies.find((value) => value.startsWith("hrms_workspace_onboarding="));
+  assert.equal((await request("/onboarding/profile", setupCookie)).code, "TWO_FACTOR_SETUP_REQUIRED");
+  assert.equal((await request("/onboarding/totp/status", setupCookie)).data.state, "not_started");
+
+  await fixture.prisma.organization.delete({ where: { ownerEmail: bob.email } });
+  const resume = await verifyDiscovery(await discover(), bobDevice, { userHandle: other.options.user.id });
+  assert.equal(resume.status, 200);
+  assert.equal(resume.data.next, "onboarding");
+  const resumeCookie = resume.cookies.find((value) => value.startsWith("hrms_workspace_onboarding="));
+  assert.equal((await request("/onboarding/profile", resumeCookie)).code, "WORKSPACE_REQUIRED");
+
+  await fixture.prisma.signupPassword.update({ where: { email: bob.email }, data: { detailsCompletedAt: null } });
+  const inactive = await verifyDiscovery(await discover(), bobDevice, { userHandle: other.options.user.id });
+  assert.equal(inactive.code, "PASSKEY_INVALID");
+  assert.ok(!inactive.cookies.some((value) => value.startsWith("hrms_workspace_onboarding=")));
+});
+
+test("discoverable verification rejects invalid assertions, foreign sessions, expiry and replay", async () => {
+  const owner = await fixture.account();
+  const device = authenticator();
+  const registration = await enroll(owner, device);
+  const userHandle = registration.options.user.id;
+
+  for (const variants of [
+    { userHandle: undefined }, { userHandle: randomBytes(32).toString("base64url") },
+    { signatureValid: false }, { flags: 1 }, { flags: 4 }, { rp: "example.com" }, { signedOrigin: "http://localhost:3002" },
+  ]) {
+    const result = await verifyDiscovery(await discover(), device, { userHandle, ...variants });
+    assert.equal(result.code, "PASSKEY_INVALID");
+    assert.ok(!result.cookies.some((value) => value.startsWith("hrms_workspace_onboarding=")));
+  }
+  const unknown = await verifyDiscovery(await discover(), authenticator(), { userHandle });
+  assert.equal(unknown.code, "PASSKEY_INVALID");
+  const wrongOrigin = await request(discoveryPath + "/options", null, {}, "http://localhost:3002");
+  assert.equal(wrongOrigin.status, 403);
+  const attempt = await discover();
+  const other = await discover();
+  const wrongBrowser = await verifyDiscovery(attempt, device, { userHandle }, other.cookie);
+  assert.equal(wrongBrowser.status, 410);
+  const directPost = await request(discoveryPath + "/verify", attempt.cookie, {
+    ceremonyId: attempt.ceremonyId, response: device.assertion(attempt.options, { userHandle }),
+  }, "http://localhost:3002");
+  assert.equal(directPost.status, 403);
+  const submissions = await Promise.all([
+    verifyDiscovery(attempt, device, { userHandle, counter: 1 }),
+    verifyDiscovery(attempt, device, { userHandle, counter: 1 }),
+  ]);
+  assert.equal(submissions.filter((result) => result.status === 200).length, 1);
+  assert.equal((await verifyDiscovery(attempt, device, { userHandle, counter: 2 })).status, 410);
+  const expired = await discover();
+  await fixture.redis.pExpire(fixture.passwordlessKey(expired.cookie), 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal((await verifyDiscovery(expired, device, { userHandle, counter: 2 })).status, 410);
+
+  const revoked = await discover();
+  await fixture.prisma.passkeyCredential.deleteMany({ where: { accountEmail: owner.email } });
+  assert.equal((await verifyDiscovery(revoked, device, { userHandle })).code, "PASSKEY_INVALID");
 });
 
 test("passkey completion issues the existing session and rotates the pending cookie", async () => {
@@ -218,6 +344,7 @@ test("challenge replacement, expiry, and ownership are enforced", async () => {
   assert.equal((await verify(cookie, expiring, device)).status, 401);
   const absent = await fixture.account();
   const absentCookie = await pending(absent);
+  assert.deepEqual((await request(signInPath, absentCookie)).data, { passkeyOnly: false, hasPasskey: false });
   assert.equal((await request(credentialsPath + "/options", absentCookie, {})).code, "PASSKEY_UNAVAILABLE");
 });
 

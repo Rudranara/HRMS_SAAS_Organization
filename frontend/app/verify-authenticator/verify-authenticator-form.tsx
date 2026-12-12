@@ -41,8 +41,7 @@ export function VerifyAuthenticatorForm() {
         const result = await response.json();
         if (controller.signal.aborted) return;
         if (result?.data?.passkeyOnly) {
-          setState("redirecting");
-          router.replace("/verify-authenticator/passkey");
+          setState("expired");
           return;
         }
         setState("ready");

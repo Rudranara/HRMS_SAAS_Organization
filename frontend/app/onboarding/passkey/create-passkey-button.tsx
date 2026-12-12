@@ -9,7 +9,7 @@ import { primaryActionClass, textActionClass } from "@/components/account-ui";
 import { PasskeyRequestError, passkeyFeedback, passkeyRequest } from "../../passkey-request";
 
 type RegistrationOptions = { data: { ceremonyId: string; options: PublicKeyCredentialCreationOptionsJSON } };
-type EnrollmentState = "checking" | "ready" | "busy" | "reauth" | "blocked" | "complete";
+type EnrollmentState = "checking" | "ready" | "busy" | "reauth" | "blocked" | "authenticator-required" | "complete";
 const authorizeUrl = "/sign-in?continue=passkey";
 const enrollmentApi = "/onboarding/passkey";
 
@@ -36,8 +36,13 @@ export function CreatePasskeyButton() {
         if (!check.signal.aborted) setState("ready");
       } catch (error) {
         if (check.signal.aborted) return;
-        setState(needsSignIn(error) ? "reauth" : "blocked");
-        setStatus(passkeyFeedback(error, true));
+        if (error instanceof PasskeyRequestError && error.code === "PASSKEY_AUTHENTICATOR_SETUP_REQUIRED") {
+          setState("authenticator-required");
+          setStatus("You already have a passkey. Set up your authenticator app to finish security setup.");
+        } else {
+          setState(needsSignIn(error) ? "reauth" : "blocked");
+          setStatus(passkeyFeedback(error, true));
+        }
       }
     }
     void authorize();
@@ -79,8 +84,8 @@ export function CreatePasskeyButton() {
   return (
     <>
       {state === "complete" ? (
-        <Link href="/dashboard" className={`mt-6 ${primaryActionClass}`}>Continue to dashboard</Link>
-      ) : (
+        <Link href="/dashboard" className={`mt-6 ${primaryActionClass}`}>Continue</Link>
+      ) : state !== "authenticator-required" ? (
         <button
           type="button"
           className={`mt-6 ${primaryActionClass} disabled:cursor-not-allowed disabled:opacity-60`}
@@ -89,7 +94,7 @@ export function CreatePasskeyButton() {
         >
           {state === "checking" ? "Checking authorization…" : state === "busy" ? "Creating passkey…" : "Create passkey"}
         </button>
-      )}
+      ) : null}
       <p role="status" className="text-center text-xs leading-4 text-[#5f5f5f] not-empty:mt-3">{status}</p>
       {(state === "reauth" || state === "complete") && (
         <p className="mt-3 text-center text-xs">

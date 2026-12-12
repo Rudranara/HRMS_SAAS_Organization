@@ -489,8 +489,8 @@ await test("completes signup and sends one welcome email to the verified address
 
     const signedIn = await signIn(` ${email.toUpperCase()} `);
     assert.equal(signedIn.status, 200);
-    assert.deepEqual(await signedIn.json(), { success: true, message: "Sign-in successful." });
-    assert.match(signedIn.headers.get("Set-Cookie"), /^hrms_workspace_onboarding=/);
+    assert.deepEqual(await signedIn.json(), { success: true, message: "Sign-in successful.", data: { next: "two-factor-required" } });
+    assert.ok(signedIn.headers.getSetCookie().some((cookie) => cookie.startsWith("hrms_workspace_onboarding=")));
     const signInKeys = [];
     for await (const keys of redis.scanIterator({ MATCH: `${redisPrefix}rate-limit:sign-in*:*` })) {
       signInKeys.push(...keys);

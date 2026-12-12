@@ -5,7 +5,7 @@ import { AuthenticationMethods } from "./authentication-methods";
 
 export const metadata: Metadata = {
   title: "Set up two-factor authentication | HRMS Cloud",
-  description: "Choose an authentication method for your HRMS Cloud account.",
+  description: "Choose a security method to set up for your HRMS Cloud account.",
 };
 
 export default function SelectMethodPage() {
@@ -26,7 +26,7 @@ export default function SelectMethodPage() {
             <circle cx="12" cy="12" r="10" />
             <path d="M12 11v5m0-8v.1" />
           </svg>
-          <p>You can add or manage authentication methods anytime in your account security settings.</p>
+          <p>An authenticator app is required for workspace access. A passkey is an optional sign-in method.</p>
         </div>
       </div>
     </AccountLayout>

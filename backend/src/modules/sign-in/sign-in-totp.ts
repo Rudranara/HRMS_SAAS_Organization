@@ -17,6 +17,7 @@ const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const challengeSchema = z.object({
   email: z.email(),
   enrollmentId: z.uuid().optional(),
+  verifiedEnrollmentId: z.uuid().optional(),
   passwordBinding: z.string().regex(/^[a-f0-9]{64}$/),
   next: signInDestination,
 });
@@ -63,15 +64,15 @@ async function redisCommand<T>(args: string[]) {
   }
 }
 
-async function lockAccount(tx: Prisma.TransactionClient, email: string) {
+export async function lockAccount(tx: Prisma.TransactionClient, email: string) {
   const [account] = await tx.$queryRaw<{ passwordHash: string }[]>`
     SELECT passwordHash FROM signup_passwords
     WHERE email = ${email} AND detailsCompletedAt IS NOT NULL FOR UPDATE`;
   return account;
 }
 
-async function issueCredential(tx: Prisma.TransactionClient, email: string) {
-  const onboarding = issueOnboardingCredential();
+async function issueCredential(tx: Prisma.TransactionClient, email: string, setupOnly = false) {
+  const onboarding = issueOnboardingCredential(setupOnly);
   await tx.signupPassword.update({ where: { email }, data: onboarding.data });
   return onboarding;
 }
@@ -80,19 +81,30 @@ export async function beginSignIn(email: string, passwordHash: string, next: Sig
   const result = await prisma.$transaction(async (tx) => {
     const account = await lockAccount(tx, email);
     if (!account || account.passwordHash !== passwordHash) throw challengeRequired();
-    const factor = await tx.signupTotpEnrollment.findUnique({ where: { accountEmail: email }, select: { id: true } });
+    const factor = await tx.signupTotpEnrollment.findUnique({
+      where: { accountEmail: email }, select: { id: true },
+    });
     const passkey = await tx.passkeyCredential.findFirst({ where: { accountEmail: email }, select: { credentialId: true } });
-    if (!factor && !passkey) return { onboarding: await issueCredential(tx, email) };
-    const enrollmentId = totpConfigured() ? factor?.id : undefined;
-    if (!enrollmentId && !passkey) throw unavailable();
-    return { challenge: { email, enrollmentId, passwordBinding: passwordBinding(passwordHash), next } };
+    if (!factor) {
+      const workspace = await tx.organization.findUnique({ where: { ownerEmail: email }, select: { id: true } });
+      const setupNext = !workspace ? "onboarding"
+        : !passkey && (next === "passkey" || next === "authenticator") ? next : "two-factor-required";
+      return { onboarding: await issueCredential(tx, email, Boolean(passkey)), next: setupNext } as const;
+    }
+    if (!totpConfigured()) throw unavailable();
+    return { challenge: {
+      email, enrollmentId: factor.id, passwordBinding: passwordBinding(passwordHash), next,
+    } };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
-  if (!result.challenge) return { onboarding: result.onboarding };
+  if (!result.challenge) return { onboarding: result.onboarding, next: result.next };
+  return { pending: await issueSignInChallenge(result.challenge) };
+}
+
+async function issueSignInChallenge(challenge: Challenge) {
   const token = randomBytes(32).toString("base64url");
-  const key = challengeKey(token);
-  await redisCommand(["SET", key, JSON.stringify(result.challenge), "PX", String(challengeLifetime)]);
-  return { pending: { token, maxAge: challengeLifetime, passkeyOnly: !result.challenge.enrollmentId } };
+  await redisCommand(["SET", challengeKey(token), JSON.stringify(challenge), "PX", String(challengeLifetime)]);
+  return { token, maxAge: challengeLifetime };
 }
 
 export async function readSignInTotp(cookie: unknown) {
@@ -100,11 +112,15 @@ export async function readSignInTotp(cookie: unknown) {
   const key = challengeKey(cookie);
   const raw = await redisCommand<string | null>(["GET", key]);
   if (!raw) throw challengeRequired();
+  let challenge: Challenge;
   try {
-    return { key, challenge: challengeSchema.parse(JSON.parse(raw)) };
+    challenge = challengeSchema.parse(JSON.parse(raw));
   } catch {
     throw unavailable();
   }
+  // Retire challenges issued for the previous automatic passkey step.
+  if (challenge.verifiedEnrollmentId) throw challengeRequired();
+  return { key, challenge };
 }
 
 export type PendingSignIn = Awaited<ReturnType<typeof readSignInTotp>>;
@@ -139,7 +155,7 @@ export function withCurrentSignInAccount<T>(
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 8000 });
 }
 
-export function requireLegacySignInMethod(pending: PendingSignIn) {
+export function requireAuthenticator(pending: PendingSignIn) {
   if (!pending.challenge.enrollmentId) {
     throw new ApiError("Use a registered passkey to continue signing in.", 403, undefined, {
       code: "SIGN_IN_PASSKEY_REQUIRED",
@@ -147,11 +163,12 @@ export function requireLegacySignInMethod(pending: PendingSignIn) {
   }
 }
 
-export function withCurrentSignInFactor<T>(
+
+function withCurrentSignInFactor<T>(
   pending: PendingSignIn,
   operation: (tx: Prisma.TransactionClient, factor: SignInFactor) => Promise<T>,
 ) {
-  requireLegacySignInMethod(pending);
+  requireAuthenticator(pending);
   const { challenge } = pending;
   return withCurrentSignInAccount(pending, async (tx) => {
     const factor = await tx.signupTotpEnrollment.findUnique({
@@ -165,8 +182,19 @@ export function withCurrentSignInFactor<T>(
 }
 
 export async function finishVerifiedSignIn(tx: Prisma.TransactionClient, pending: PendingSignIn) {
-  const { email, next } = pending.challenge;
-  return { onboarding: await issueCredential(tx, email), next };
+  return finishAuthenticatedSignIn(tx, pending.challenge.email, pending.challenge.next);
+}
+
+export async function finishAuthenticatedSignIn(tx: Prisma.TransactionClient, email: string, next?: SignInDestination) {
+  const state = await tx.signupPassword.findUniqueOrThrow({
+    where: { email },
+    select: { organization: { select: { id: true } }, totpEnrollment: { select: { id: true } } },
+  });
+  let destination: SignInDestination | "two-factor-required";
+  if (!state.organization) destination = "onboarding";
+  else if (!state.totpEnrollment) destination = "two-factor-required";
+  else if (next !== "onboarding") destination = next;
+  return { onboarding: await issueCredential(tx, email), next: destination };
 }
 
 export function withSignInFactor(
@@ -184,7 +212,7 @@ async function consumeChallenge(pending: PendingSignIn) {
 }
 
 export function confirmSignInTotp(pending: PendingSignIn, code: string) {
-  return withSignInFactor(pending, async (tx, factor) => {
+  return withCurrentSignInFactor(pending, async (tx, factor) => {
     let step: bigint | null;
     try {
       const secret = decryptTotpSecret(factor.secretEnvelope, factor.encryptionKeyId, {
@@ -202,6 +230,7 @@ export function confirmSignInTotp(pending: PendingSignIn, code: string) {
       data: { lastAcceptedStep: step },
     });
     if (updated.count !== 1) throw invalidCode();
+    return finishVerifiedSignIn(tx, pending);
   });
 }
 

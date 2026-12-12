@@ -307,7 +307,7 @@ async function checkRecoverySignIn(owner, recoveryCodes, enrolled) {
     });
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).data, { next: "verify-authenticator" });
-    return response.headers.getSetCookie()[0].split(";", 1)[0];
+    return response.headers.getSetCookie().find((cookie) => cookie.startsWith("hrms_sign_in_totp=")).split(";", 1)[0];
   }
   const redeem = (code, cookie, requestOrigin = origin) => fetch(`${signInUrl}/totp/recovery-code`, {
     method: "POST",
@@ -364,9 +364,11 @@ test("password sign-in waits for the authenticator and consumes each code and ch
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).data, { next: "verify-authenticator" });
     const cookies = response.headers.getSetCookie();
-    assert.equal(cookies.length, 1);
-    assert.match(cookies[0], /^hrms_sign_in_totp=.*Path=\/api\/v1\/sign-in\/totp;.*HttpOnly;/);
-    return cookies[0].split(";")[0];
+    assert.equal(cookies.length, 2);
+    assert.ok(cookies.some((cookie) => cookie.startsWith("hrms_workspace_onboarding=;")));
+    const pending = cookies.find((cookie) => cookie.startsWith("hrms_sign_in_totp="));
+    assert.match(pending, /^hrms_sign_in_totp=.*Path=\/api\/v1\/sign-in\/totp;.*HttpOnly;/);
+    return pending.split(";")[0];
   };
 
   const pending = await pendingCookie();
@@ -433,7 +435,7 @@ test("email sign-in sends to the pending account and only the newest code can fi
   const signIn = await fetch(signInUrl, {
     method: "POST", headers, body: JSON.stringify({ email: owner.email, password }),
   });
-  const pending = signIn.headers.getSetCookie()[0].split(";")[0];
+  const pending = signIn.headers.getSetCookie().find((cookie) => cookie.startsWith("hrms_sign_in_totp=")).split(";")[0];
   const emailRequest = (path, body, cookie = pending, requestOrigin = origin) => fetch(`${signInUrl}/totp/email/${path}`, {
     method: "POST", headers: {
       ...headers,
@@ -508,7 +510,7 @@ async function smsFixture(phoneNumber) {
     method: "POST", headers, body: JSON.stringify({ email: owner.email, password }),
   });
   assert.equal(signIn.status, 200);
-  const cookie = signIn.headers.getSetCookie()[0].split(";")[0];
+  const cookie = signIn.headers.getSetCookie().find((value) => value.startsWith("hrms_sign_in_totp=")).split(";")[0];
   const key = `${process.env.REDIS_KEY_PREFIX}session:sign-in-totp:${createHash("sha256").update(cookie.split("=")[1]).digest("hex")}`;
   const call = (path, body, challengeCookie = cookie) => fetch(`${signInUrl}/totp/sms${path}`, {
     headers: { ...headers, ...(challengeCookie && { Cookie: challengeCookie }) },
@@ -710,7 +712,8 @@ test("expired Redis challenge and replaced onboarding grant fail closed", async 
   assert.deepEqual((await signIn.json()).data, { next: "authenticator" });
   assert.equal((await setup(owner, "resume", enrollmentGrant(pending))).code, "ONBOARDING_SESSION_REQUIRED");
   const cookies = signIn.headers.getSetCookie();
-  const replacement = { ...owner, cookie: cookies[0].split(";")[0] };
+  const workspaceCookie = cookies.find((cookie) => cookie.startsWith("hrms_workspace_onboarding="));
+  const replacement = { ...owner, cookie: workspaceCookie.split(";")[0] };
   assert.equal((await setup(replacement, "resume", enrollmentGrant(pending))).code, "TOTP_REAUTH_REQUIRED");
   assert.deepEqual((await request("/status", replacement)).data, { state: "not_started" });
 

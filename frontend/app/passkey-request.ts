@@ -1,5 +1,10 @@
 export const passkeyApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
+export type SignInMethodAvailability = { data: {
+  passkeyOnly: boolean;
+  hasPasskey: boolean;
+} };
+
 export class PasskeyRequestError extends Error {
   constructor(readonly status: number, readonly code?: string) {
     super("Passkey request failed");
@@ -26,7 +31,7 @@ export async function passkeyRequest<T>(path: string, signal: AbortSignal, body?
 export function passkeyFeedback(error: unknown, registration = false) {
   if (error instanceof PasskeyRequestError) {
     if (error.status === 401) return "Your session expired. Sign in again to continue.";
-    if (error.code === "PASSKEY_UNAVAILABLE") return "You haven’t added a passkey. Use another verification method.";
+    if (error.code === "PASSKEY_UNAVAILABLE") return "The account used for this sign-in has no registered passkey.";
     if (error.code === "PASSKEY_REAUTH_REQUIRED") return "Sign in again to authorize passkey setup.";
     if (error.code === "PASSKEY_WORKSPACE_REQUIRED") return "Set up your workspace before adding a passkey.";
     if (error.code === "SIGN_IN_PASSKEY_REQUIRED") return "Use a registered passkey to continue signing in.";
