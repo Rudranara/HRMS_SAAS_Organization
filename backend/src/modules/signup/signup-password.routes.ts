@@ -16,6 +16,13 @@ import { normalizeSignupEmail, requireAvailableSignupEmail } from "./signup-emai
 
 const router = Router();
 
+router.get("/status", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const email = await requireRegistrationCredential(prisma, req.cookies[registrationCookie]);
+  await requireAvailableSignupEmail(prisma, email);
+  res.status(HTTP_STATUS.NO_CONTENT).end();
+});
+
 router.post("/", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!req.is("application/json")) {
@@ -28,14 +35,20 @@ router.post("/", async (req, res) => {
   await requireAvailableSignupEmail(prisma, verifiedEmail);
   const passwordHash = await hash(password, { type: argon2id });
   const details = issueSignupDetailsCredential(new Date());
-  const passwordData = { passwordHash, detailsTokenHash: details.hash, detailsTokenExpiresAt: details.expiresAt };
 
   try {
     await prisma.$transaction(async (tx) => {
-      const email = normalizeSignupEmail(await consumeRegistrationCredential(tx, credential));
+      const registration = await consumeRegistrationCredential(tx, credential);
+      const email = normalizeSignupEmail(registration.email);
       await requireAvailableSignupEmail(tx, email);
+      const passwordData = {
+        passwordHash,
+        detailsTokenHash: details.hash,
+        detailsTokenExpiresAt: details.expiresAt,
+        termsPrivacyAcceptedAt: registration.termsPrivacyAcceptedAt,
+      };
       const existing = await tx.signupPassword.updateMany({
-        where: { email, detailsCompletedAt: null },
+        where: { email, detailsCompletedAt: null, googleSubject: null },
         data: passwordData,
       });
       if (existing.count === 0) await tx.signupPassword.create({ data: { email, ...passwordData } });

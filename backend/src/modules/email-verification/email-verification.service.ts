@@ -37,7 +37,7 @@ async function requireEmailForPurpose(db: Prisma.TransactionClient, email: strin
   if (purpose === "SIGNUP") return requireAvailableSignupEmail(db, email);
 
   const completed = await db.signupPassword.findUnique({
-    where: { email, detailsCompletedAt: { not: null } },
+    where: { email, detailsCompletedAt: { not: null }, passwordHash: { not: null } },
     select: { email: true },
   });
   if (!completed) throw failure("This email address does not exist.", HTTP_STATUS.NOT_FOUND, "RESET_EMAIL_NOT_FOUND");
@@ -312,7 +312,7 @@ export async function completePasswordReset(input: unknown, password: string) {
     if (consumed.count !== 1) throw passwordResetRequired();
 
     const updated = await tx.signupPassword.updateMany({
-      where: { email, detailsCompletedAt: { not: null } }, data: { passwordHash, onboardingTokenHash: null, onboardingExpiresAt: null },
+      where: { email, detailsCompletedAt: { not: null }, passwordHash: { not: null } }, data: { passwordHash, onboardingTokenHash: null, onboardingExpiresAt: null },
     });
     if (updated.count !== 1) throw passwordResetRequired();
 

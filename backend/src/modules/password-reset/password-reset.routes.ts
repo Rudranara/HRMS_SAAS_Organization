@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { logger } from "../../config/logger.js";
 import { HTTP_STATUS } from "../../constants/http-status.js";
+import { prisma } from "../../database/prisma.js";
 import { forgotPasswordLimiter, resetOtpVerifyLimiter, resetPasswordLimiter } from "../../middleware/rate-limit.middleware.js";
 import { sendEmail } from "../../services/email.service.js";
 import { ApiError } from "../../utils/api-error.js";
@@ -9,7 +10,7 @@ import { sendSuccess } from "../../utils/api-response.js";
 import { passwordRequest } from "../../utils/password-request.js";
 import { completePasswordReset, confirmEmailVerification, passwordResetResendSeconds, resendEmailVerification, startEmailVerification } from "../email-verification/email-verification.service.js";
 import { createPasswordResetSuccessEmail } from "./password-reset-success.template.js";
-import { resetCookieOptions, resetCredentialCookie } from "./reset-credential.js";
+import { activePasswordResetCredential, passwordResetRequired, resetCookieOptions, resetCredentialCookie } from "./reset-credential.js";
 
 const router = Router();
 const emailRequest = z.object({ email: z.string().trim().max(254).pipe(z.email()) });
@@ -42,6 +43,15 @@ router.post("/email/:id/verify", resetOtpVerifyLimiter, async (req, res) => {
   const log = logger.child({ requestId: res.getHeader("X-Request-ID"), purpose: "PASSWORD_RESET" });
   const credential = await confirmEmailVerification(challengeId.parse(req.params.id), code, log, "PASSWORD_RESET");
   res.cookie(resetCredentialCookie, credential.token, { ...resetCookieOptions, expires: credential.expiresAt });
+  res.status(HTTP_STATUS.NO_CONTENT).end();
+});
+
+router.get("/password/status", async (req, res) => {
+  const challenge = await prisma.emailVerificationChallenge.findUnique({
+    where: activePasswordResetCredential(req.cookies[resetCredentialCookie], new Date()),
+    select: { id: true },
+  });
+  if (!challenge) throw passwordResetRequired();
   res.status(HTTP_STATUS.NO_CONTENT).end();
 });
 

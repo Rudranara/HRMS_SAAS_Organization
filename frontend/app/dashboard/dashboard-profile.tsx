@@ -1,13 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { focusClass, textActionClass } from "@/components/account-ui";
+import { focusClass } from "@/components/account-ui";
 import { loadAccountSession, signOutAccount, type Profile } from "../account-session";
 
 type ProfileState =
-  | { status: "loading" | "signed-out" | "unavailable" }
+  | { status: "loading" | "unavailable" }
   | { status: "loaded"; account: Profile };
 
 const ProfileContext = createContext<Profile | null>(null);
@@ -15,6 +14,17 @@ const ProfileContext = createContext<Profile | null>(null);
 export function DashboardGate({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [profile, setProfile] = useState<ProfileState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    function onPageShow(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      setProfile({ status: "loading" });
+      setAttempt((count) => count + 1);
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -23,9 +33,7 @@ export function DashboardGate({ children }: { children: ReactNode }) {
       try {
         const session = await loadAccountSession(controller.signal);
         if (controller.signal.aborted) return;
-        if (session.redirect === "/sign-in") {
-          setProfile({ status: "signed-out" });
-        } else if (session.redirect) {
+        if (session.redirect) {
           router.replace(session.redirect);
         } else {
           setProfile({ status: "loaded", account: session.profile });
@@ -37,18 +45,14 @@ export function DashboardGate({ children }: { children: ReactNode }) {
 
     void loadProfile();
     return () => controller.abort();
-  }, [router]);
+  }, [attempt, router]);
 
   if (profile.status === "loaded") {
     return <ProfileContext.Provider value={profile.account}>{children}</ProfileContext.Provider>;
   }
   return (
     <main className="grid min-h-dvh place-content-center bg-[#f7f8f8] text-[#2d2e2e]">
-      {profile.status === "signed-out" ? (
-        <Link href="/sign-in" className={textActionClass}>Sign in to view your dashboard</Link>
-      ) : (
-        <p role="status">{profile.status === "loading" ? "Loading your dashboard…" : "Dashboard is temporarily unavailable."}</p>
-      )}
+      <p role="status">{profile.status === "loading" ? "Loading your dashboard…" : "Dashboard is temporarily unavailable."}</p>
     </main>
   );
 }

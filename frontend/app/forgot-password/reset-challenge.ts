@@ -2,6 +2,15 @@ import { postAccountRequest } from "../sign-up/email-verification";
 
 const storageKey = "hrms.password-reset.verification";
 const storageEvent = "hrms:password-reset-verification";
+let completed = false;
+
+export function markPasswordResetComplete() {
+  completed = true;
+}
+
+export function isPasswordResetComplete() {
+  return completed;
+}
 
 export type ResetChallenge = { id: string; maskedEmail: string; resendAt: number };
 
@@ -10,7 +19,10 @@ export function postResetRequest(path: string, body?: object): Promise<Response>
 }
 
 export function writeResetChallenge(challenge: ResetChallenge | null) {
-  if (challenge) window.sessionStorage.setItem(storageKey, JSON.stringify(challenge));
+  if (challenge) {
+    completed = false;
+    window.sessionStorage.setItem(storageKey, JSON.stringify(challenge));
+  }
   else window.sessionStorage.removeItem(storageKey);
   window.dispatchEvent(new Event(storageEvent));
 }

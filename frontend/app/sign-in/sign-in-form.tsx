@@ -8,6 +8,7 @@ import { QuickAccountOptions } from "@/components/account-providers";
 import { AccountCheckbox, EmailIcon, fieldClass, focusClass, inputClass, primaryActionClass, SignInDivider, textActionClass } from "@/components/account-ui";
 import { passkeyFeedback, passkeyRequest } from "../passkey-request";
 import { getSignInNext, resumeSignIn, signInVerificationPath } from "../sign-in-flow";
+import { useGoogleAuth } from "../use-google-auth";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const signInFieldClass = `${fieldClass} max-md:h-12 max-md:rounded-lg`;
@@ -16,6 +17,7 @@ export function SignInForm() {
   const router = useRouter();
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [status, setStatus] = useState("");
+  const { startGoogleAuth, googlePending, callbackFeedback } = useGoogleAuth(setStatus, "sign-in");
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; success: boolean } | null>(null);
   const requestInProgress = useRef(false);
@@ -202,13 +204,13 @@ export function SignInForm() {
       <SignInDivider className="mt-5" />
 
       <div className="contents max-md:[&_[role=group]>*]:h-12 max-md:[&_[role=group]>*]:rounded-lg">
-        <QuickAccountOptions onStatus={setStatus} />
+        <QuickAccountOptions onStatus={setStatus} onGoogleAuth={startGoogleAuth} googlePending={googlePending} />
       </div>
 
       <p className="mt-3 text-center text-xs leading-5 max-md:mt-1">
         <button type="button" onClick={() => setStatus("Check that you’re using the email and password you used to create your account.")} className={`font-bold ${textActionClass} max-md:min-h-11`}>Trouble signing in?</button>
       </p>
-      <p role="status" className="text-center text-xs leading-5 text-[#5f5f5f] not-empty:mt-2">{status}</p>
+      <p role="status" className="text-center text-xs leading-5 text-[#5f5f5f] not-empty:mt-2">{status || callbackFeedback}</p>
     </div>
   );
 }

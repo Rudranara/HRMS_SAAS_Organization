@@ -79,7 +79,7 @@ router.post("/", signInLimiter, signInAccountLimiter, async (req, res) => {
     select: { email: true, passwordHash: true },
   });
   const matches = await verify(account?.passwordHash ?? dummyHash, password);
-  if (!account || !matches) {
+  if (!account?.passwordHash || !matches) {
     throw new ApiError("Email or password is incorrect.", HTTP_STATUS.UNAUTHORIZED,
       undefined, { code: "SIGN_IN_INVALID_CREDENTIALS" });
   }
@@ -164,13 +164,20 @@ router.post("/totp/recovery-code", signInTotpLimiter, loadSignInChallenge, requi
   await completeSignIn(res, result.onboarding, result.next === "onboarding" ? result.next : undefined);
 });
 
-router.post("/totp/email/send", signInTotpLimiter, loadSignInChallenge, requireAuthenticatorMethod, signInEmailSendAccountLimiter, async (req, res) => {
+const requireEmailFactor: RequestHandler = (_req, res, next) => {
+  if (res.locals.signInTotp.challenge.primary === "google") {
+    throw new ApiError("Use your authenticator, a recovery code, or another registered method.", 403);
+  }
+  next();
+};
+
+router.post("/totp/email/send", signInTotpLimiter, loadSignInChallenge, requireAuthenticatorMethod, requireEmailFactor, signInEmailSendAccountLimiter, async (req, res) => {
   const { resend } = codeRequest.parse(req.body);
   const result = await sendSignInEmailCode(res.locals.signInTotp, resend, req.get("user-agent"));
   sendSuccess(res, "Email verification status.", { ...result, serverTime: Date.now() });
 });
 
-router.post("/totp/email/verify", signInTotpLimiter, loadSignInChallenge, requireAuthenticatorMethod, signInTotpAccountLimiter, async (req, res) => {
+router.post("/totp/email/verify", signInTotpLimiter, loadSignInChallenge, requireAuthenticatorMethod, requireEmailFactor, signInTotpAccountLimiter, async (req, res) => {
   const { code } = confirmation.parse(req.body);
   const result = await confirmSignInEmail(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);

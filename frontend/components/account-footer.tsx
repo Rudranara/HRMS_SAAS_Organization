@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { focusClass } from "./account-ui";
+import { AccountCheckbox, focusClass } from "./account-ui";
 
 type LegalDocument = "Terms of Service" | "Privacy Policy";
 
@@ -18,6 +18,30 @@ export function AccountLegalButton({ document, onStatus, underline = true }: {
     >
       {document}
     </button>
+  );
+}
+
+export function SignupConsent({ onTermsChange, onMarketingChange, onStatus }: {
+  onTermsChange: (accepted: boolean) => void;
+  onMarketingChange?: (accepted: boolean) => void;
+  onStatus: (message: string) => void;
+}) {
+  return (
+    <>
+      <div className="mt-4 flex items-start gap-2.5 text-xs leading-5 text-[#5f5f5f]">
+        <div className="pt-0.5"><AccountCheckbox id="accept-terms" aria-labelledby="terms-consent" required onChange={(event) => onTermsChange(event.currentTarget.checked)} /></div>
+        <p id="terms-consent">
+          <label htmlFor="accept-terms" className="cursor-pointer">I agree to the</label>{" "}
+          <AccountLegalButton document="Terms of Service" onStatus={onStatus} />
+          <label htmlFor="accept-terms" className="cursor-pointer"> and acknowledge that I have read and understood the </label>
+          <AccountLegalButton document="Privacy Policy" onStatus={onStatus} />.
+        </p>
+      </div>
+      <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 text-xs leading-5 text-[#5f5f5f]">
+        <span className="pt-0.5"><AccountCheckbox onChange={(event) => onMarketingChange?.(event.currentTarget.checked)} /></span>
+        <span>I agree to receive product updates, newsletters, event invitations, and promotional offers from My Attendance via email. I can unsubscribe at any time.</span>
+      </label>
+    </>
   );
 }
 

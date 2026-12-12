@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AccountCheckbox, focusClass, primaryActionClass, textActionClass } from "@/components/account-ui";
-import { takeRecoveryCodes } from "./recovery-code-handoff";
+import { markRecoverySetupComplete, takeRecoveryCodes } from "./recovery-code-handoff";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
@@ -82,6 +82,7 @@ export function RecoveryCodes() {
         return;
       }
       completed = true;
+      markRecoverySetupComplete();
       router.replace("/onboarding/success");
     } catch {
       if (!request.signal.aborted) setContinueError(fallback);

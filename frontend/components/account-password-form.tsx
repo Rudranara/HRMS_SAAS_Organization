@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { fieldClass, inputClass, primaryActionClass, textActionClass } from "@/components/account-ui";
 import { emailVerificationError, postAccountRequest } from "@/app/sign-up/email-verification";
+import { markPasswordResetComplete } from "@/app/forgot-password/reset-challenge";
 
 const passwordRequirements = [
   { label: "At least 12 characters", meets: (value: string) => [...value].length >= 12 },
@@ -95,6 +96,7 @@ export function AccountPasswordForm({ mode }: { mode: "signup" | "reset" }) {
         setPassword("");
         setConfirmation("");
         setSaved(true);
+        if (reset) markPasswordResetComplete();
         router.replace(reset ? "/forgot-password/success" : "/sign-up/personal-details");
         return;
       }

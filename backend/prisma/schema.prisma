@@ -98,7 +98,10 @@ model SignupTurnstileRedemption {
 
 model SignupPassword {
   email                 String    @id @db.VarChar(254)
-  passwordHash          String    @db.VarChar(255)
+  passwordHash          String?   @db.VarChar(255)
+  googleSubject         Bytes?    @unique @db.VarBinary(255)
+  termsPrivacyAcceptedAt DateTime?
+  marketingOptInAt      DateTime?
   firstName             String?   @db.VarChar(100)
   lastName              String?   @db.VarChar(100)
   phoneNumber           String?   @db.VarChar(16)

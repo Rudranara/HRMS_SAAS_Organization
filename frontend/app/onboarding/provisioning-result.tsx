@@ -7,7 +7,7 @@ import { onboardingSignInPath } from "./onboarding-draft";
 
 const resultActionClass = `mx-auto max-w-[22rem] ${primaryActionClass}`;
 
-export type ProvisioningState = { status: "loading" } | { status: "success" }
+export type ProvisioningState = { status: "loading" }
   | { status: "sign-in-required" } | { status: "failed"; action: "retry" | "review" };
 
 export function ProvisioningResult({ state, onRetry, onReview }: {
@@ -35,27 +35,6 @@ export function ProvisioningResult({ state, onRetry, onReview }: {
       // The local support message remains available when the API cannot be reached.
     }
     setSupportMessage("Contact your organization’s HRMS administrator for help.");
-  }
-
-  if (status === "success") {
-    return (
-      <div className="row-start-3 w-full min-w-0 max-w-[46.5rem] self-center justify-self-center rounded-xl bg-white p-5 text-center md:row-start-2">
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto size-7 text-[#007f66]">
-          <circle cx="12" cy="12" r="10" />
-          <path d="m7.5 12 3 3 6-6" />
-        </svg>
-        <h1 id="account-heading" ref={heading} tabIndex={-1} className="mt-5 text-xl leading-7 font-semibold tracking-normal outline-none">
-          Your workspace is ready
-        </h1>
-        <p className="mt-4 text-sm leading-5 text-[#656565]">
-          Your organization has been successfully created.<br />
-          Complete your security setup to get started.
-        </p>
-        <Link href="/onboarding/select-method" className={`mt-4 ${resultActionClass} font-semibold`}>
-          Continue
-        </Link>
-      </div>
-    );
   }
 
   return (

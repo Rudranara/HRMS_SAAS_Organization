@@ -46,7 +46,7 @@ export async function requireRegistrationCredential(db: Prisma.TransactionClient
 }
 
 // Consume within the same transaction that saves the password for the verified email.
-export async function consumeRegistrationCredential(tx: Prisma.TransactionClient, input: unknown): Promise<string> {
+export async function consumeRegistrationCredential(tx: Prisma.TransactionClient, input: unknown) {
   const now = new Date();
   const where = activeCredential(input, now);
   const consumed = await tx.emailVerificationChallenge.updateMany({
@@ -55,6 +55,11 @@ export async function consumeRegistrationCredential(tx: Prisma.TransactionClient
   });
   if (consumed.count !== 1) throw verificationRequired();
 
-  const { email } = await tx.emailVerificationChallenge.findUniqueOrThrow({ where: { registrationHash: where.registrationHash }, select: { email: true } });
-  return email;
+  // Email signup creates the challenge only after validating legal acceptance.
+  // Resending updates that challenge in place and preserves its original timestamp.
+  const { email, createdAt } = await tx.emailVerificationChallenge.findUniqueOrThrow({
+    where: { registrationHash: where.registrationHash },
+    select: { email: true, createdAt: true },
+  });
+  return { email, termsPrivacyAcceptedAt: createdAt };
 }

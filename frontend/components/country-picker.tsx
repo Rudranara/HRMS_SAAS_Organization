@@ -23,17 +23,16 @@ export function CountryPicker<Option extends CountryOption>({ country, options, 
   return (
     <AccountOptionPicker selected={country} options={options} onChange={onChange} disabled={disabled} inline={!region} triggerId={triggerId}
       maxMenuHeight={maxMenuHeight}
-      label={`${region ? "Country or region" : "Country calling code"}: ${country.name} ${country.code ?? ""}`.trim()}
+      label={region ? `Country or region: ${country.name}` : `Country calling code: ${country.name} ${country.code ?? ""}`.trim()}
       listLabel={region ? "Countries or regions" : "Country calling codes"}
       triggerContent={<>
         <CountryFlag id={country.id} />
         <span className={region ? "flex-1 truncate" : undefined}>{region ? country.name : country.code || "+"}</span>
-        {region && <span className="shrink-0 tabular-nums text-[#5f5f5f]">{country.code}</span>}
       </>}
       optionContent={(option) => <>
         <CountryFlag id={option.id} />
         <span className="flex-1">{option.name}</span>
-        <span className="shrink-0 tabular-nums">{option.code}</span>
+        {!region && <span className="shrink-0 tabular-nums">{option.code}</span>}
       </>}
     />
   );

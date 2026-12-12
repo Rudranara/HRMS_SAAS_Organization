@@ -1,8 +1,10 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { focusClass } from "@/components/account-ui";
 import { postAccountRequest } from "../sign-up/email-verification";
+import { twoFactorRequiredPath } from "../sign-in-flow";
 import { BusinessProfileForm } from "./business-profile-form";
 import { OrganizationDetailsForm } from "./organization-details-form";
 import { RegionalSettingsForm } from "./regional-settings-form";
@@ -16,6 +18,7 @@ const steps = {
 };
 
 export function OnboardingSteps() {
+  const router = useRouter();
   const [step, setStep] = useState<keyof typeof steps>(1);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
@@ -58,13 +61,13 @@ export function OnboardingSteps() {
       }
       const { success, data } = await response.json();
       if (success !== true || typeof data?.id !== "string" || typeof data?.name !== "string") throw new Error("Missing workspace");
-      setProvisioning({ status: "success" });
+      router.replace(twoFactorRequiredPath);
     } catch {
       setProvisioning({ status: "failed", action: "retry" });
     } finally {
       submitting.current = false;
     }
-  }, []);
+  }, [router]);
 
   if (provisioning) {
     return <ProvisioningResult state={provisioning} onRetry={() => void createWorkspace()} onReview={() => setProvisioning(null)} />;

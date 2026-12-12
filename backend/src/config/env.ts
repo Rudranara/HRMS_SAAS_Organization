@@ -52,6 +52,10 @@ const envSchema = z.object({
 
   FRONTEND_URL: z.string().url(),
 
+  GOOGLE_CLIENT_ID: z.preprocess((value) => value === "" ? undefined : value, z.string().trim().min(1).optional()),
+  GOOGLE_CLIENT_SECRET: z.preprocess((value) => value === "" ? undefined : value, z.string().trim().min(1).optional()),
+  GOOGLE_REDIRECT_URI: z.preprocess((value) => value === "" ? undefined : value, z.url().optional()),
+
   TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
   EMAIL_OTP_HASH_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/),
   TOTP_ACTIVE_KEY_ID: z.preprocess((input) => input === "" ? undefined : input, totpKeyId.optional()),
@@ -100,6 +104,16 @@ const envSchema = z.object({
     ])
     .default("info"),
 }).superRefine((config, context) => {
+  if (config.GOOGLE_CLIENT_ID || config.GOOGLE_CLIENT_SECRET || config.GOOGLE_REDIRECT_URI) {
+    const redirect = config.GOOGLE_REDIRECT_URI ? new URL(config.GOOGLE_REDIRECT_URI) : undefined;
+    const local = config.NODE_ENV !== "production" && redirect?.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(redirect.hostname);
+    if (!config.GOOGLE_CLIENT_ID || !config.GOOGLE_CLIENT_SECRET || !redirect ||
+        (!local && redirect.protocol !== "https:") || redirect.username || redirect.password ||
+        redirect.search || redirect.hash || redirect.pathname !== `${config.API_PREFIX.replace(/\/+$/, "")}/auth/google/callback`) {
+      context.addIssue({ code: "custom", path: ["GOOGLE_REDIRECT_URI"], message: "Configure all Google credentials and an HTTPS Google callback URL (HTTP is permitted on local development hosts)" });
+    }
+  }
   const active = config.TOTP_ACTIVE_KEY_ID;
   const keys = config.TOTP_ENCRYPTION_KEYS;
   if (!active && !keys) return;

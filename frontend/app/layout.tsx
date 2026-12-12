@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AccountRouteGate } from "./account-route-gate";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -11,7 +12,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
       <body className="flex min-h-dvh flex-col bg-white font-sans text-neutral-950 antialiased">
-        {children}
+        <AccountRouteGate>{children}</AccountRouteGate>
       </body>
     </html>
   );
