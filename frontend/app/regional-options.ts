@@ -1,0 +1,32 @@
+export const regions = [
+  { value: "au", timeZone: "Australia/Sydney", currency: "AUD" },
+  { value: "bd", timeZone: "Asia/Dhaka", currency: "BDT" },
+  { value: "ca", timeZone: "America/Toronto", currency: "CAD" },
+  { value: "fr", timeZone: "Europe/Paris", currency: "EUR" },
+  { value: "de", timeZone: "Europe/Berlin", currency: "EUR" },
+  { value: "in", timeZone: "Asia/Kolkata", currency: "INR" },
+  { value: "id", timeZone: "Asia/Jakarta", currency: "IDR" },
+  { value: "jp", timeZone: "Asia/Tokyo", currency: "JPY" },
+  { value: "np", timeZone: "Asia/Kathmandu", currency: "NPR" },
+  { value: "sg", timeZone: "Asia/Singapore", currency: "SGD" },
+  { value: "gb", timeZone: "Europe/London", currency: "GBP" },
+  { value: "us", timeZone: "America/New_York", currency: "USD" },
+  { value: "ae", timeZone: "Asia/Dubai", currency: "AED" },
+];
+
+export const timeZones = [
+  { id: "Asia/Kolkata", name: "(UTC+05:30) Kolkata" },
+  { id: "Asia/Dubai", name: "(UTC+04:00) Dubai" },
+  { id: "Europe/London", name: "(UTC+00:00) London" },
+  { id: "America/New_York", name: "(UTC-05:00) New York" },
+  { id: "America/Los_Angeles", name: "(UTC-08:00) Los Angeles" },
+  { id: "Asia/Singapore", name: "(UTC+08:00) Singapore" },
+  { id: "Europe/Berlin", name: "(UTC+01:00) Berlin" },
+  { id: "Asia/Dhaka", name: "(UTC+06:00) Dhaka" },
+  { id: "Asia/Jakarta", name: "(UTC+07:00) Jakarta" },
+  { id: "Asia/Kathmandu", name: "(UTC+05:45) Kathmandu" },
+  { id: "Europe/Paris", name: "(UTC+01:00) Paris" },
+  { id: "Australia/Sydney", name: "(UTC+10:00) Sydney" },
+  { id: "Asia/Tokyo", name: "(UTC+09:00) Tokyo" },
+  { id: "America/Toronto", name: "(UTC-05:00) Toronto" },
+];
