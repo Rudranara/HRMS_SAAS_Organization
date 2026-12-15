@@ -10,9 +10,9 @@ type ProfileState =
   | { status: "loading" | "unavailable" }
   | { status: "loaded"; account: Profile };
 
-const ProfileContext = createContext<Profile | null>(null);
+const ProfileContext = createContext<ProfileState | null>(null);
 
-export function OverviewGate({ children }: { children: ReactNode }) {
+export function OverviewProfileProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [profile, setProfile] = useState<ProfileState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -48,9 +48,14 @@ export function OverviewGate({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [attempt, router]);
 
-  if (profile.status === "loaded") {
-    return <ProfileContext.Provider value={profile.account}>{children}</ProfileContext.Provider>;
-  }
+  return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
+}
+
+export function OverviewGate({ children }: { children: ReactNode }) {
+  const profile = useContext(ProfileContext);
+  if (!profile) throw new Error("Overview requires a profile provider");
+  if (profile.status === "loaded") return children;
+
   return (
     <main className="grid min-h-dvh place-content-center bg-[#f7f8f8] text-[#2d2e2e]">
       <p role="status">{profile.status === "loading" ? "Loading your overview…" : "Overview is temporarily unavailable."}</p>
@@ -59,9 +64,9 @@ export function OverviewGate({ children }: { children: ReactNode }) {
 }
 
 export function useOverviewProfile() {
-  const account = useContext(ProfileContext);
-  if (!account) throw new Error("Overview requires an account session");
-  return account;
+  const profile = useContext(ProfileContext);
+  if (profile?.status !== "loaded") throw new Error("Overview requires an account session");
+  return profile.account;
 }
 
 export function OverviewProfile({ compact = false }: { compact?: boolean }) {

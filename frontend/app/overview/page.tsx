@@ -8,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function OverviewPage() {
-  return <OverviewGate><Overview /></OverviewGate>;
+  return (
+    <OverviewGate>
+      <Overview />
+    </OverviewGate>
+  );
 }
