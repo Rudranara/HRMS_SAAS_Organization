@@ -89,6 +89,7 @@ mock.module(new URL("../dist/services/email.service.js", import.meta.url), {
 const { redis, connectRedis, disconnectRedis } = await import("../dist/database/redis.js");
 const { default: app } = await import("../dist/app.js");
 const { issueOnboardingCredential } = await import("../dist/modules/onboarding/onboarding-credential.js");
+const { startProfileTokenSession } = await import("../dist/modules/onboarding/profile-refresh-token.js");
 const { completePasswordReset } = await import("../dist/modules/email-verification/email-verification.service.js");
 const { issuePasswordResetCredential } = await import("../dist/modules/password-reset/reset-credential.js");
 const { authenticatorQr, decryptTotpSecret, encryptTotpSecret, matchedTotpStep, newTotpSecret } =
@@ -394,10 +395,45 @@ test("password sign-in waits for the authenticator and consumes each code and ch
   const results = await Promise.all([verify(pending, code), verify(pending, code)]);
   const success = results.find((response) => response.status === 200);
   assert.equal(results.filter((response) => response.status === 200).length, 1);
-  assert.deepEqual((await success.json()).data, { next: "authenticator" });
+  assert.match(success.headers.get("cache-control"), /no-store/);
+  const { next, accessToken, refreshToken, tokenType, expiresIn } = (await success.json()).data;
+  assert.equal(next, "authenticator");
+  assert.match(accessToken, /^[\w-]+\.[\w-]+\.[\w-]+$/);
+  assert.equal(tokenType, "Bearer");
+  assert.equal(expiresIn, 3600);
+  assert.match(refreshToken, /^[\w-]+\.[\w-]+\.[\w-]+$/);
+  assert.match(success.headers.getSetCookie().find((cookie) => cookie.startsWith("hrms_profile_access=")), /Max-Age=3600.*HttpOnly/);
+  assert.match(success.headers.getSetCookie().find((cookie) => cookie.startsWith("hrms_profile_refresh=")), /Expires=.*HttpOnly/);
+  const claims = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url"));
+  assert.equal(claims.exp - claims.iat, 3600);
+  const bearerProfile = () => fetch(profileUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const tokenProfile = await bearerProfile();
+  assert.equal(tokenProfile.status, 200);
+  assert.equal((await tokenProfile.json()).data.email, owner.email);
+  const refreshUrl = signInUrl.replace(/\/sign-in$/, "/auth/refresh");
+  const refresh = (token) => fetch(refreshUrl, {
+    method: "POST", headers, body: JSON.stringify({ refreshToken: token }),
+  });
+  assert.equal((await refresh(accessToken)).status, 401);
+  assert.equal((await fetch(profileUrl, { headers: { Authorization: `Bearer ${refreshToken}` } })).status, 401);
+  const refreshed = await refresh(refreshToken);
+  assert.equal(refreshed.status, 200);
+  assert.match(refreshed.headers.get("cache-control"), /no-store/);
+  const rotated = (await refreshed.json()).data;
+  assert.notEqual(rotated.accessToken, accessToken);
+  assert.notEqual(rotated.refreshToken, refreshToken);
+  assert.equal(rotated.expiresIn, 3600);
+  assert.equal((await fetch(profileUrl, { headers: { Authorization: `Bearer ${rotated.accessToken}` } })).status, 200);
+  assert.equal((await refresh(refreshToken)).status, 401);
+  assert.equal((await refresh(rotated.refreshToken)).status, 401);
   const signedInCookie = success.headers.getSetCookie().find((cookie) => cookie.startsWith("hrms_workspace_onboarding="));
   assert.ok(signedInCookie);
   const signedInSession = signedInCookie.split(";")[0];
+  const [header, payload, signature] = accessToken.split(".");
+  const modifiedToken = `${header}.${payload}.${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
+  assert.equal((await fetch(profileUrl, {
+    headers: { Cookie: signedInSession, Authorization: `Bearer ${modifiedToken}` },
+  })).status, 401);
   const profile = await fetch(profileUrl, { headers: { Cookie: signedInSession } });
   assert.equal(profile.headers.get("cache-control"), "no-store");
   assert.deepEqual((await profile.json()).data, {
@@ -414,6 +450,7 @@ test("password sign-in waits for the authenticator and consumes each code and ch
   assert.equal(signedOut.status, 200);
   assert.match(signedOut.headers.getSetCookie()[0], /Expires=Thu, 01 Jan 1970/);
   assert.equal((await fetch(profileUrl, { headers: { Cookie: signedInSession } })).status, 401);
+  assert.equal((await bearerProfile()).status, 401);
   assert.equal((await logout(origin)).status, 200);
   assert.equal((await challengeStatus()).status, 401);
   assert.equal((await verify(await pendingCookie(), code)).status, 422);
@@ -422,6 +459,43 @@ test("password sign-in waits for the authenticator and consumes each code and ch
   const digest = createHash("sha256").update(expired.split("=")[1]).digest("hex");
   await redis.del(`${process.env.REDIS_KEY_PREFIX}session:sign-in-totp:${digest}`);
   assert.equal((await verify(expired, code)).status, 401);
+});
+
+test("browser refresh works after onboarding expires and logout revokes the refreshed session", async () => {
+  const owner = await account({ expired: true });
+  const enrollmentId = randomUUID();
+  const encrypted = encryptTotpSecret(newTotpSecret(), { accountEmail: owner.email, enrollmentId, purpose: "confirmed" });
+  await prisma.signupTotpEnrollment.create({ data: {
+    id: enrollmentId, accountEmail: owner.email, secretEnvelope: encrypted.envelope,
+    encryptionKeyId: encrypted.keyId, lastAcceptedStep: 0n,
+  } });
+  const { onboardingTokenHash } = await prisma.signupPassword.findUniqueOrThrow({ where: { email: owner.email } });
+  const { tokens } = await startProfileTokenSession(onboardingTokenHash);
+  const refreshUrl = base.replace("/onboarding/totp", "/auth/refresh");
+  const profileUrl = base.replace(/\/totp$/, "/profile");
+  const expiredAccessCookies = `hrms_profile_refresh=${tokens.refreshToken}`;
+  const refresh = (cookie, requestOrigin = origin) => fetch(refreshUrl, {
+    method: "POST", headers: { Origin: requestOrigin, "Content-Type": "application/json", Cookie: cookie }, body: "{}",
+  });
+
+  assert.equal((await fetch(profileUrl, { headers: { Cookie: expiredAccessCookies } })).status, 401);
+  assert.equal((await fetch(profileUrl, { headers: { Cookie: owner.cookie } })).status, 401);
+  assert.equal((await refresh(expiredAccessCookies, "http://example.com")).status, 403);
+  const refreshed = await refresh(expiredAccessCookies);
+  assert.equal(refreshed.status, 200);
+  assert.equal((await refreshed.json()).data, null);
+  const cookies = refreshed.headers.getSetCookie().map((cookie) => cookie.split(";", 1)[0]);
+  const profile = await fetch(profileUrl, { headers: { Cookie: cookies.join("; ") } });
+  assert.equal(profile.status, 200);
+  assert.equal((await profile.json()).data.email, owner.email);
+
+  const refreshCookie = cookies.find((cookie) => cookie.startsWith("hrms_profile_refresh="));
+  const logout = await fetch(base.replace(/\/totp$/, "/logout"), {
+    method: "POST", headers: { Origin: origin, Cookie: refreshCookie },
+  });
+  assert.equal(logout.status, 200);
+  assert.equal((await refresh(refreshCookie)).status, 401);
+  assert.equal((await fetch(profileUrl, { headers: { Cookie: cookies.join("; ") } })).status, 401);
 });
 
 test("email sign-in sends to the pending account and only the newest code can finish sign-in", async () => {

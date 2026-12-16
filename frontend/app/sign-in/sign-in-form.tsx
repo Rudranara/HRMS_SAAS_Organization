@@ -101,6 +101,7 @@ export function SignInForm() {
       });
 
       const result: unknown = response.ok ? await response.json().catch(() => null) : null;
+      console.log("Sign-in response:", { status: response.status, result });
       if (result && typeof result === "object" && "success" in result && result.success === true) {
         setPasswordVisible(false);
         const passwordInput = form.querySelector<HTMLInputElement>("#sign-in-password");

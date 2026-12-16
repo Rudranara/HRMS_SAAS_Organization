@@ -9,6 +9,9 @@ import { sendSuccess } from "../../utils/api-response.js";
 import { onboardingCookie, onboardingCookieOptions, onboardingDigest } from "./onboarding-credential.js";
 import totpEnrollmentRoutes from "./totp-enrollment.routes.js";
 import passkeyEnrollmentRoutes from "./passkey-enrollment.routes.js";
+import { profileAccessTokenSessionHash } from "./profile-access-token.js";
+import { readProfileRefreshToken } from "./profile-refresh-token.js";
+import { clearProfileTokenCookies, profileAccessCookie, profileRefreshCookie } from "./profile-token-cookies.js";
 
 const router = Router();
 router.use("/totp", totpEnrollmentRoutes);
@@ -29,6 +32,10 @@ function sessionRequired() {
   return new ApiError("Please sign in again to set up your workspace.", HTTP_STATUS.UNAUTHORIZED, undefined, { code: "ONBOARDING_SESSION_REQUIRED" });
 }
 
+function onboardingSessionHash(cookie: unknown) {
+  if (typeof cookie === "string" && /^[A-Za-z0-9_-]{43}$/.test(cookie)) return onboardingDigest(cookie);
+}
+
 router.get("/support", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   sendSuccess(res, "Workspace support options.", { url: env.MAIL_HELP_URL ?? null });
@@ -36,13 +43,25 @@ router.get("/support", (_req, res) => {
 
 router.get("/profile", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const token: unknown = req.cookies[onboardingCookie];
-  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw sessionRequired();
+  const authorization = req.get("Authorization");
+  const refresh = readProfileRefreshToken(req.cookies[profileRefreshCookie]);
+  const onboardingHash = onboardingSessionHash(req.cookies[onboardingCookie]);
+  const usesAccessToken = authorization !== undefined || Boolean(refresh && (!onboardingHash || onboardingHash === refresh.sub));
+  let sessionHash = onboardingHash;
+  if (authorization !== undefined) {
+    sessionHash = profileAccessTokenSessionHash(authorization);
+  } else if (refresh && (!onboardingHash || onboardingHash === refresh.sub)) {
+    const access: unknown = req.cookies[profileAccessCookie];
+    sessionHash = typeof access === "string" && profileAccessTokenSessionHash(`Bearer ${access}`) === refresh.sub
+      ? refresh.sub : undefined;
+  }
+  if (!sessionHash) throw sessionRequired();
 
   const profile = await prisma.signupPassword.findUnique({
     where: {
-      onboardingTokenHash: onboardingDigest(token),
-      onboardingExpiresAt: { gt: new Date() },
+      onboardingTokenHash: sessionHash,
+      // A signed access token has its own expiry. The short onboarding cookie still uses the database deadline.
+      onboardingExpiresAt: usesAccessToken ? { not: null } : { gt: new Date() },
       detailsCompletedAt: { not: null },
     },
     select: {
@@ -74,15 +93,17 @@ router.post("/logout", async (req, res) => {
     throw new ApiError("This request origin is not allowed.", HTTP_STATUS.FORBIDDEN);
   }
 
-  const token: unknown = req.cookies[onboardingCookie];
-  if (typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+  const onboardingHash = onboardingSessionHash(req.cookies[onboardingCookie]);
+  const sessionHash = onboardingHash ?? readProfileRefreshToken(req.cookies[profileRefreshCookie])?.sub;
+  if (sessionHash) {
     await prisma.signupPassword.updateMany({
-      where: { onboardingTokenHash: onboardingDigest(token) },
+      where: { onboardingTokenHash: sessionHash },
       data: { onboardingTokenHash: null, onboardingExpiresAt: null },
     });
   }
 
   res.clearCookie(onboardingCookie, onboardingCookieOptions);
+  clearProfileTokenCookies(res);
   sendSuccess(res, "Logged out.", null);
 });
 

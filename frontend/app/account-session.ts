@@ -14,13 +14,49 @@ type AccountSession =
   | { profile: Profile; redirect?: never }
   | { profile?: never; redirect: "/sign-in" | "/onboarding" | typeof twoFactorRequiredPath };
 
-export async function loadAccountSession(signal: AbortSignal): Promise<AccountSession> {
-  if (!apiUrl) throw new Error("Account service unavailable");
-  const response = await fetch(`${apiUrl}/onboarding/profile`, {
+const sessionLock = "hrms-account-session";
+let refreshInProgress: Promise<boolean> | undefined;
+
+function fetchProfile(baseUrl: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(10_000);
+  return fetch(`${baseUrl}/onboarding/profile`, {
     credentials: "include",
     cache: "no-store",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
+}
+
+function renewSession(baseUrl: string) {
+  async function refresh() {
+    // Another tab may have renewed the cookies while this tab waited for the lock.
+    const profile = await fetchProfile(baseUrl);
+    if (profile.status !== 401) return true;
+
+    const response = await fetch(`${baseUrl}/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 401) return false;
+    if (!response.ok) throw new Error("Account session temporarily unavailable");
+    return true;
+  }
+
+  if (!refreshInProgress) {
+    const request = navigator.locks ? navigator.locks.request(sessionLock, refresh) : refresh();
+    refreshInProgress = Promise.resolve(request)
+      .finally(() => { refreshInProgress = undefined; });
+  }
+  return refreshInProgress;
+}
+
+export async function loadAccountSession(signal: AbortSignal): Promise<AccountSession> {
+  if (!apiUrl) throw new Error("Account service unavailable");
+  let response = await fetchProfile(apiUrl, signal);
+  if (response.status === 401 && await renewSession(apiUrl)) response = await fetchProfile(apiUrl, signal);
   if (response.status === 401) return { redirect: "/sign-in" };
   if (response.status === 403) {
     const { code } = await response.json();
@@ -34,11 +70,16 @@ export async function loadAccountSession(signal: AbortSignal): Promise<AccountSe
 
 export async function signOutAccount() {
   if (!apiUrl) throw new Error("Account service unavailable");
-  const response = await fetch(`${apiUrl}/onboarding/logout`, {
-    method: "POST",
-    credentials: "include",
-    cache: "no-store",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) throw new Error("Sign-out failed");
+  async function logout() {
+    const response = await fetch(`${apiUrl}/onboarding/logout`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error("Sign-out failed");
+  }
+  if (navigator.locks) return navigator.locks.request(sessionLock, logout);
+  await refreshInProgress?.catch(() => undefined);
+  await logout();
 }

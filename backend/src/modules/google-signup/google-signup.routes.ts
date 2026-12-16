@@ -11,6 +11,7 @@ import { ApiError } from "../../utils/api-error.js";
 import { sendSuccess } from "../../utils/api-response.js";
 import { registrationCookie, registrationCookieOptions } from "../email-verification/registration-credential.js";
 import { onboardingCookie, onboardingCookieOptions } from "../onboarding/onboarding-credential.js";
+import { clearProfileTokenCookies, profileRefreshCookie } from "../onboarding/profile-token-cookies.js";
 import { setPasskeyEnrollmentGrant } from "../onboarding/passkey-enrollment-grant.js";
 import { beginGoogleSignIn, signInTotpCookie, signInTotpCookieOptions } from "../sign-in/sign-in-totp.js";
 import { issueSignupDetailsCredential, signupDetailsCookie } from "../signup/signup-details-credential.js";
@@ -149,6 +150,7 @@ router.get("/callback", async (req, res) => {
       });
       if (saved.count === 1) {
         res.clearCookie(onboardingCookie, onboardingCookieOptions);
+        if (req.cookies[profileRefreshCookie] !== undefined) clearProfileTokenCookies(res);
         res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
         res.cookie(signupDetailsCookie, details.token, { ...registrationCookieOptions, expires: details.expiresAt });
         return res.redirect(303, `${frontend}/sign-up/personal-details`);
@@ -159,11 +161,13 @@ router.get("/callback", async (req, res) => {
     res.clearCookie(signupDetailsCookie, registrationCookieOptions);
     if (result.pending) {
       res.clearCookie(onboardingCookie, onboardingCookieOptions);
+      if (req.cookies[profileRefreshCookie] !== undefined) clearProfileTokenCookies(res);
       res.cookie(signInTotpCookie, result.pending.token, { ...signInTotpCookieOptions, maxAge: result.pending.maxAge });
       return res.redirect(303, `${frontend}/verify-authenticator`);
     }
 
     res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
+    if (req.cookies[profileRefreshCookie] !== undefined) clearProfileTokenCookies(res);
     res.cookie(onboardingCookie, result.onboarding.token, {
       ...onboardingCookieOptions, expires: result.onboarding.data.onboardingExpiresAt,
     });

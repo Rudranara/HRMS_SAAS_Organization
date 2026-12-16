@@ -14,6 +14,8 @@ import { sendSuccess } from "../../utils/api-response.js";
 import { normalizeSignupEmail } from "../signup/signup-email.js";
 import { issueOnboardingCredential, onboardingCookie, onboardingCookieOptions } from "../onboarding/onboarding-credential.js";
 import { setPasskeyEnrollmentGrant } from "../onboarding/passkey-enrollment-grant.js";
+import { startProfileTokenSession } from "../onboarding/profile-refresh-token.js";
+import { clearProfileTokenCookies, profileRefreshCookie, setProfileTokenCookies } from "../onboarding/profile-token-cookies.js";
 import { recoveryCodeAlphabet } from "../onboarding/recovery-code.js";
 import {
   beginSignIn, confirmSignInRecoveryCode, confirmSignInTotp, readSignInTotp, requireAuthenticator, signInDestination, signInTotpCookie,
@@ -56,14 +58,25 @@ function requireJson(req: Request, requireOrigin: boolean) {
 }
 
 async function completeSignIn(
-  res: Response, onboarding: ReturnType<typeof issueOnboardingCredential>, next: SignInDestination | "two-factor-required",
+  res: Response, result: {
+    onboarding: ReturnType<typeof issueOnboardingCredential>;
+    next: SignInDestination | "two-factor-required";
+    renewable?: boolean;
+  },
   proof?: "primary" | "factor",
+  returnTokens = false,
 ) {
+  const { onboarding, next, renewable } = result;
+  const { onboardingTokenHash, onboardingExpiresAt } = onboarding.data;
+  const profileSession = renewable ? await startProfileTokenSession(onboardingTokenHash) : undefined;
   if (!onboarding.data.onboardingSetupOnly && proof && (next === "passkey" || (proof === "primary" && (next === "onboarding" || next === "two-factor-required")))) {
     await setPasskeyEnrollmentGrant(res, onboarding, proof);
   }
-  res.cookie(onboardingCookie, onboarding.token, { ...onboardingCookieOptions, expires: onboarding.data.onboardingExpiresAt });
-  sendSuccess(res, "Sign-in successful.", next ? { next } : undefined);
+  res.cookie(onboardingCookie, onboarding.token, { ...onboardingCookieOptions, expires: onboardingExpiresAt });
+  if (profileSession) setProfileTokenCookies(res, profileSession.tokens, profileSession.sessionExpiresAt);
+  else clearProfileTokenCookies(res);
+  const responseTokens = returnTokens ? profileSession?.tokens : undefined;
+  sendSuccess(res, "Sign-in successful.", next || responseTokens ? { ...(next && { next }), ...responseTokens } : undefined);
 }
 
 router.use((_req, res, next) => {
@@ -87,6 +100,7 @@ router.post("/", signInLimiter, signInAccountLimiter, async (req, res) => {
   const result = await beginSignIn(account.email, account.passwordHash, destination);
   if (result.pending) {
     res.clearCookie(onboardingCookie, onboardingCookieOptions);
+    if (req.cookies[profileRefreshCookie] !== undefined) clearProfileTokenCookies(res);
     res.cookie(signInTotpCookie, result.pending.token, { ...signInTotpCookieOptions, maxAge: result.pending.maxAge });
     sendSuccess(res, "Second-factor verification required.", {
       next: "verify-authenticator",
@@ -94,7 +108,7 @@ router.post("/", signInLimiter, signInAccountLimiter, async (req, res) => {
     return;
   }
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  await completeSignIn(res, result.onboarding, result.next, "primary");
+  await completeSignIn(res, result, "primary");
 });
 
 router.post("/passkey/options", passwordlessPasskeyLimiters.optionsIp, async (req, res) => {
@@ -111,7 +125,7 @@ router.post("/passkey/verify", passwordlessPasskeyLimiters.verifyIp, async (req,
   const result = await confirmPasswordlessPasskey(req.cookies[passwordlessPasskeyCookie], ceremonyId, response);
   res.clearCookie(passwordlessPasskeyCookie, passwordlessPasskeyCookieOptions);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  await completeSignIn(res, result.onboarding, result.next);
+  await completeSignIn(res, result);
 });
 
 router.get("/totp", async (req, res) => {
@@ -135,9 +149,8 @@ const requireAuthenticatorMethod: RequestHandler = (_req, res, next) => {
 router.post("/totp", signInTotpLimiter, loadSignInChallenge, signInTotpAccountLimiter, async (req, res) => {
   const { code } = confirmation.parse(req.body);
   const result = await confirmSignInTotp(res.locals.signInTotp, code);
-
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  await completeSignIn(res, result.onboarding, result.next, "factor");
+  await completeSignIn(res, result, "factor", true);
 });
 
 router.post("/totp/passkey/options", passkeySignInLimiters.optionsIp, loadSignInChallenge,
@@ -154,14 +167,14 @@ router.post("/totp/passkey/verify", passkeySignInLimiters.verifyIp, loadSignInCh
     const { ceremonyId, response } = authenticationAssertion.parse(req.body);
     const result = await confirmSignInPasskey(res.locals.signInTotp, ceremonyId, response);
     res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-    await completeSignIn(res, result.onboarding, result.next, "factor");
+    await completeSignIn(res, result, "factor");
   });
 
 router.post("/totp/recovery-code", signInTotpLimiter, loadSignInChallenge, requireAuthenticatorMethod, signInTotpAccountLimiter, async (req, res) => {
   const { code } = recoveryConfirmation.parse(req.body);
   const result = await confirmSignInRecoveryCode(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  await completeSignIn(res, result.onboarding, result.next === "onboarding" ? result.next : undefined);
+  await completeSignIn(res, { ...result, next: result.next === "onboarding" ? result.next : undefined });
 });
 
 const requireEmailFactor: RequestHandler = (_req, res, next) => {
@@ -181,7 +194,7 @@ router.post("/totp/email/verify", signInTotpLimiter, loadSignInChallenge, requir
   const { code } = confirmation.parse(req.body);
   const result = await confirmSignInEmail(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  await completeSignIn(res, result.onboarding, result.next);
+  await completeSignIn(res, result);
 });
 
 router.get("/totp/sms", async (req, res) => {
@@ -207,7 +220,7 @@ router.post("/totp/sms/verify", signInSmsVerifyLimiter, loadSignInChallenge, req
   const { code } = confirmation.parse(req.body);
   const result = await confirmSmsSignIn(res.locals.signInTotp, code);
   res.clearCookie(signInTotpCookie, signInTotpCookieOptions);
-  await completeSignIn(res, result.onboarding, result.next);
+  await completeSignIn(res, result);
 });
 
 export default router;
