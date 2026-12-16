@@ -236,7 +236,9 @@ export async function finishAuthenticatedSignIn(tx: Prisma.TransactionClient, em
   if (!state.organization) destination = "onboarding";
   else if (!state.totpEnrollment) destination = "two-factor-required";
   else if (next !== "onboarding") destination = next;
-  return { onboarding: await issueCredential(tx, email), next: destination };
+  const renewable = Boolean(state.organization && state.totpEnrollment);
+  const onboarding = await issueCredential(tx, email);
+  return { onboarding, next: destination, renewable };
 }
 
 export function withSignInFactor(

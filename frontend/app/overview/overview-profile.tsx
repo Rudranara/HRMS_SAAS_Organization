@@ -30,7 +30,10 @@ export function OverviewProfileProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const controller = new AbortController();
 
-    async function loadProfile() {
+    let loading = false;
+    async function loadProfile(background = false) {
+      if (loading) return;
+      loading = true;
       try {
         const session = await loadAccountSession(controller.signal);
         if (controller.signal.aborted) return;
@@ -40,12 +43,24 @@ export function OverviewProfileProvider({ children }: { children: ReactNode }) {
           setProfile({ status: "loaded", account: session.profile });
         }
       } catch {
-        if (!controller.signal.aborted) setProfile({ status: "unavailable" });
+        if (!background && !controller.signal.aborted) setProfile({ status: "unavailable" });
+      } finally {
+        loading = false;
       }
     }
 
+    function checkVisibleSession() {
+      if (document.visibilityState === "visible") void loadProfile(true);
+    }
+
     void loadProfile();
-    return () => controller.abort();
+    const timer = window.setInterval(checkVisibleSession, 60 * 60_000);
+    document.addEventListener("visibilitychange", checkVisibleSession);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkVisibleSession);
+    };
   }, [attempt, router]);
 
   return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
