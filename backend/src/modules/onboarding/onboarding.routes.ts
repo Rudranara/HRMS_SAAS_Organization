@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { Router } from "express";
+import { loadDepartmentReview, saveDepartmentReview } from "./department-review.js";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { env } from "../../config/env.js";
 import { HTTP_STATUS } from "../../constants/http-status.js";
@@ -41,8 +42,7 @@ router.get("/support", (_req, res) => {
   sendSuccess(res, "Workspace support options.", { url: env.MAIL_HELP_URL ?? null });
 });
 
-router.get("/profile", async (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
+async function requireWorkspaceProfile(req: Request) {
   const authorization = req.get("Authorization");
   const refresh = readProfileRefreshToken(req.cookies[profileRefreshCookie]);
   const onboardingHash = onboardingSessionHash(req.cookies[onboardingCookie]);
@@ -67,7 +67,7 @@ router.get("/profile", async (req, res) => {
     select: {
       firstName: true, lastName: true, email: true,
       onboardingSetupOnly: true,
-      organization: { select: { name: true, industry: true, country: true, timeZone: true, currency: true } },
+      organization: { select: { id: true, name: true, industry: true, country: true, timeZone: true, currency: true, departmentReviewVersion: true, departmentsReviewed: true, designationReviewVersion: true, employmentTypeReviewVersion: true, setupStatus: true } },
       totpEnrollment: { select: { id: true } },
     },
   });
@@ -81,10 +81,159 @@ router.get("/profile", async (req, res) => {
       undefined, { code: "TWO_FACTOR_SETUP_REQUIRED" });
   }
   if (profile.onboardingSetupOnly) throw sessionRequired();
+  return { ...profile, organization: profile.organization };
+}
+
+router.get("/profile", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const profile = await requireWorkspaceProfile(req);
 
   sendSuccess(res, "Account profile.", {
     firstName: profile.firstName, lastName: profile.lastName, email: profile.email, organization: profile.organization,
   });
+});
+
+const textField = (max: number) => z.string().trim().min(1).max(max);
+const workLocationRequest = z.object({
+  name: textField(120),
+  branch: z.string().trim().max(120),
+  details: z.object({
+    type: z.enum(["Branch office", "Call centre", "Construction site", "Co-working space", "Distribution centre",
+      "Educational facility", "Factory", "Head office", "Warehouse", "Other"]),
+    country: z.string().regex(/^[A-Z]{2}$/),
+    addressLine1: textField(160), addressLine2: z.string().trim().max(160),
+    city: textField(120), state: z.string().trim().max(120), postalCode: z.string().trim().max(20),
+    timeZone: workspaceRequest.shape.timeZone,
+  }).refine((d) => d.country !== "IN" || (d.state.length > 0 && /^[1-9]\d{5}$/.test(d.postalCode)),
+    "Select a state and enter a valid PIN code."),
+});
+const locationFields = { id: true, name: true, branch: true, details: true } as const;
+
+router.get("/profile/work-locations", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { organization } = await requireWorkspaceProfile(req);
+  const rows = await prisma.workLocation.findMany({
+    where: { organizationId: organization.id }, select: locationFields, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  sendSuccess(res, "Work locations.", rows);
+});
+
+async function locationWriteContext(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.get("Origin") !== new URL(env.FRONTEND_URL).origin) throw new ApiError("This request origin is not allowed.", HTTP_STATUS.FORBIDDEN);
+  return (await requireWorkspaceProfile(req)).organization.id;
+}
+
+const branchFields = { id: true, name: true, code: true } as const;
+router.post("/profile/organization-setup", async (req, res) => {
+  const id = await locationWriteContext(req, res);
+  const progress = await prisma.$transaction(async (tx) => {
+    const row = await tx.organization.findUniqueOrThrow({ where: { id }, select: {
+      departmentsReviewed: true, designationReviewVersion: true, employmentTypeReviewVersion: true,
+      _count: { select: { workLocations: true } },
+    } });
+    const complete = row._count.workLocations > 0 && row.departmentsReviewed && row.designationReviewVersion > 0 && row.employmentTypeReviewVersion > 0;
+    return tx.organization.update({ where: { id }, data: { setupStatus: complete ? "COMPLETE" : "IN_PROGRESS" },
+      select: { setupStatus: true, departmentsReviewed: true, designationReviewVersion: true, employmentTypeReviewVersion: true } });
+  });
+  sendSuccess(res, "Organization setup saved.", progress);
+});
+for (const kind of ["departments", "designations", "employmentTypes"] as const) {
+router.get(`/profile/${kind}`, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { organization } = await requireWorkspaceProfile(req);
+  sendSuccess(res, "Review loaded.", await loadDepartmentReview(organization, kind));
+});
+
+router.put(`/profile/${kind}`, async (req, res) => {
+  const organizationId = await locationWriteContext(req, res);
+  if (!req.is("application/json")) throw new ApiError(`Submit ${kind} as JSON.`, HTTP_STATUS.BAD_REQUEST);
+  sendSuccess(res, "Review saved.", await saveDepartmentReview(organizationId, req.body, kind));
+});
+}
+const branchRequest = z.object({
+  name: textField(120), code: z.string().trim().max(120),
+  locationIds: z.array(z.uuid()).transform((ids) => [...new Set(ids)]),
+});
+
+router.get("/profile/branches", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { organization } = await requireWorkspaceProfile(req);
+  const branches = await prisma.branch.findMany({ where: { organizationId: organization.id }, select: branchFields,
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  sendSuccess(res, "Branches.", branches);
+});
+
+async function saveBranch(req: Request, res: Response) {
+  const organizationId = await locationWriteContext(req, res);
+  const id = req.method === "PUT" ? z.uuid().parse(req.params.id) : undefined;
+  if (!req.is("application/json")) throw new ApiError("Submit the branch as JSON.", HTTP_STATUS.BAD_REQUEST);
+  const { name, code, locationIds } = branchRequest.parse(req.body);
+  try {
+    const branch = await prisma.$transaction(async (tx) => {
+      if (id) {
+        const [previous] = await tx.$queryRaw<{ name: string }[]>`SELECT name FROM branches WHERE id = ${id} AND organizationId = ${organizationId} FOR UPDATE`;
+        if (!previous) throw new ApiError("Branch not found.", HTTP_STATUS.NOT_FOUND);
+        await tx.workLocation.updateMany({ where: { organizationId, branch: previous.name }, data: { branch: "" } });
+      }
+      const saved = id
+        ? await tx.branch.update({ where: { organizationId, id }, data: { name, code }, select: branchFields })
+        : await tx.branch.create({ data: { organizationId, name, code }, select: branchFields });
+      if (locationIds.length) {
+        const assigned = await tx.workLocation.updateMany({ where: { organizationId, id: { in: locationIds } }, data: { branch: name } });
+        if (assigned.count !== locationIds.length) throw new ApiError("A selected work location is unavailable.", HTTP_STATUS.BAD_REQUEST);
+      }
+      return saved;
+    });
+    sendSuccess(res, id ? "Branch updated." : "Branch added.", branch, id ? HTTP_STATUS.OK : HTTP_STATUS.CREATED);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "P2002") {
+      throw new ApiError("That branch name is already in use.", HTTP_STATUS.CONFLICT);
+    }
+    throw error;
+  }
+}
+router.post("/profile/branches", saveBranch);
+router.put("/profile/branches/:id", saveBranch);
+router.delete("/profile/branches/:id", async (req, res) => {
+  const organizationId = await locationWriteContext(req, res);
+  const id = z.uuid().parse(req.params.id);
+  await prisma.$transaction(async (tx) => {
+    const [branch] = await tx.$queryRaw<{ name: string }[]>`SELECT name FROM branches WHERE id = ${id} AND organizationId = ${organizationId} FOR UPDATE`;
+    if (!branch) return;
+    await tx.workLocation.updateMany({ where: { organizationId, branch: branch.name }, data: { branch: "" } });
+    await tx.branch.delete({ where: { organizationId, id } });
+  });
+  res.sendStatus(HTTP_STATUS.NO_CONTENT);
+});
+
+async function saveLocation(req: Request, res: Response) {
+  const organizationId = await locationWriteContext(req, res);
+  if (!req.is("application/json")) throw new ApiError("Submit the location as JSON.", HTTP_STATUS.BAD_REQUEST);
+  const location = workLocationRequest.parse(req.body);
+  const id = req.method === "PUT" ? z.uuid().parse(req.params.id) : undefined;
+  try {
+    const row = id
+      ? await prisma.workLocation.update({ where: { id, organizationId }, data: location, select: locationFields })
+      : await prisma.workLocation.create({ data: { ...location, organizationId }, select: locationFields });
+    sendSuccess(res, id ? "Work location updated." : "Work location added.", row, id ? HTTP_STATUS.OK : HTTP_STATUS.CREATED);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "P2002") {
+      throw new ApiError("That location name is already in use.", HTTP_STATUS.CONFLICT);
+    }
+    if (error instanceof Error && "code" in error && error.code === "P2025") {
+      throw new ApiError("Work location not found.", HTTP_STATUS.NOT_FOUND);
+    }
+    throw error;
+  }
+}
+router.post("/profile/work-locations", saveLocation);
+router.put("/profile/work-locations/:id", saveLocation);
+router.delete("/profile/work-locations/:id", async (req, res) => {
+  const organizationId = await locationWriteContext(req, res);
+  const id = z.uuid().parse(req.params.id);
+  await prisma.workLocation.deleteMany({ where: { id, organizationId } });
+  res.sendStatus(HTTP_STATUS.NO_CONTENT);
 });
 
 router.post("/logout", async (req, res) => {

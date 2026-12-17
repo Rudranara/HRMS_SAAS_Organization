@@ -12,6 +12,16 @@ model Organization {
   id        String   @id @default(uuid()) @db.VarChar(36)
   name      String   @db.VarChar(150)
   slug      String   @unique @db.VarChar(100)
+  workLocations WorkLocation[]
+  branches Branch[]
+  departments Json?
+  departmentReviewVersion Int @default(-1)
+  departmentsReviewed Boolean @default(false)
+  designations Json?
+  designationReviewVersion Int @default(-1)
+  employmentTypes Json?
+  employmentTypeReviewVersion Int @default(-1)
+  setupStatus OrganizationSetupStatus @default(NOT_STARTED)
   ownerEmail String? @unique @db.VarChar(254)
   owner     SignupPassword? @relation(fields: [ownerEmail], references: [email], onDelete: SetNull)
   website   String?  @db.VarChar(2048)
@@ -24,6 +34,37 @@ model Organization {
   updatedAt DateTime @updatedAt
 
   @@map("organizations")
+}
+
+enum OrganizationSetupStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETE
+}
+
+model Branch {
+  id             String       @id @default(uuid()) @db.VarChar(36)
+  organizationId String       @db.VarChar(36)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String       @db.VarChar(120)
+  code           String       @db.VarChar(120)
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, name])
+  @@map("branches")
+}
+
+model WorkLocation {
+  id             String       @id @default(uuid()) @db.VarChar(36)
+  organizationId String       @db.VarChar(36)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String       @db.VarChar(120)
+  branch         String       @db.VarChar(120)
+  details        Json
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, name])
+  @@map("work_locations")
 }
 
 enum EmailDeliveryStatus {

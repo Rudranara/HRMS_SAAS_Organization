@@ -1,4 +1,11 @@
 const icons = {
+  check: "m5 12 4 4 10-10",
+  sparkles: "m10 4 1.8 5.8L18 12l-6.2 2.2L10 20l-1.8-5.8L2 12l6.2-2.2L10 4zm9-3 .8 2.2L22 4l-2.2.8L19 7l-.8-2.2L16 4l2.2-.8L19 1z",
+  branches: "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4",
+  edit: "m4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4",
+  trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  warehouse: "M2 21V8l10-5 10 5v13H2zm4 0V11h12v10M6 14h12M6 17h12",
+  headquarters: "M2 21h20M5 21V4h7v17m0-13 7 5v8",
   overview: "M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z",
   activity: "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zM7 15l3-4 3 2 4-5",
   building: "M5 21V4h14v17H5zm5 0v-4h4v4M9 8h.01M15 8h.01M9 12h.01M15 12h.01",
