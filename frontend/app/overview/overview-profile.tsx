@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { focusClass } from "@/components/account-ui";
-import { loadAccountSession, signOutAccount, type Profile } from "../account-session";
+import { loadAccountSession, saveOrganizationSetup, signOutAccount, type Profile } from "../account-session";
 import { WorkspaceIcon } from "./workspace-icon";
 
 type ProfileState =
@@ -11,6 +11,13 @@ type ProfileState =
   | { status: "loaded"; account: Profile };
 
 const ProfileContext = createContext<ProfileState | null>(null);
+const SaveSetupContext = createContext<(() => Promise<void>) | null>(null);
+
+export function useSaveOrganizationSetup() {
+  const save = useContext(SaveSetupContext);
+  if (!save) throw new Error("Organization setup requires a profile provider");
+  return save;
+}
 
 export function OverviewProfileProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -63,7 +70,14 @@ export function OverviewProfileProvider({ children }: { children: ReactNode }) {
     };
   }, [attempt, router]);
 
-  return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
+  async function saveSetup() {
+    const progress = await saveOrganizationSetup();
+    setProfile((current) => current.status === "loaded" ? { status: "loaded", account: {
+      ...current.account, organization: { ...current.account.organization, ...progress },
+    } } : current);
+  }
+
+  return <ProfileContext.Provider value={profile}><SaveSetupContext.Provider value={saveSetup}>{children}</SaveSetupContext.Provider></ProfileContext.Provider>;
 }
 
 export function OverviewGate({ children }: { children: ReactNode }) {

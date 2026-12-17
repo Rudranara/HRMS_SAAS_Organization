@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { focusClass } from "@/components/account-ui";
 import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
+import { useOverviewProfile } from "./overview-profile";
 import { WorkspaceShell, workspaceActionClass, type WorkspaceContent } from "./workspace-shell";
 
 const setupTasks = [
@@ -21,18 +22,24 @@ const customization: { icon: WorkspaceIconName; name: string; description: strin
   { icon: "import", name: "Data import", description: "Import historical attendance, leave balances, and other HR records.", action: "Import data" },
 ];
 
-const setupActionClass = `mt-3 inline-flex min-h-8 items-center rounded-md bg-[#2d2d2d] px-3 text-[13px] font-medium text-white hover:bg-[#424242] disabled:cursor-not-allowed disabled:hover:bg-[#2d2d2d] ${focusClass}`;
+const setupActionBase = `mt-3 inline-flex min-h-8 items-center rounded-md px-3 text-[13px] font-medium ${focusClass}`;
+const setupActionClass = `${setupActionBase} bg-[#2d2d2d] text-white hover:bg-[#424242] disabled:cursor-not-allowed disabled:hover:bg-[#2d2d2d]`;
+const manageOrganizationClass = `${setupActionBase} border border-[#dfdfdf] bg-[#f5f5f5] hover:bg-[#ededed]`;
 
 export function Overview() {
+  const { organization } = useOverviewProfile();
   return (
     <WorkspaceShell section="overview">
-      {(workspace) => <OverviewContent {...workspace} />}
+      {(workspace) => <OverviewContent key={organization.setupStatus} {...workspace} />}
     </WorkspaceShell>
   );
 }
 
 function OverviewContent({ query, openSupport, supportPending, supportStatus }: WorkspaceContent) {
-  const [collapsedTasks, setCollapsedTasks] = useState(() => setupTasks.filter(({ id }) => id !== "organization").map(({ id }) => id));
+  const { organization } = useOverviewProfile();
+  const completed = organization.setupStatus === "COMPLETE";
+  const partial = organization.setupStatus === "IN_PROGRESS";
+  const [collapsedTasks, setCollapsedTasks] = useState(() => setupTasks.filter(({ id }) => id !== "organization" && !(completed && id === "schedules")).map(({ id }) => id));
   const [guideOpen, setGuideOpen] = useState(true);
 
   const filter = query.trim().toLowerCase();
@@ -51,8 +58,11 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
             <button type="button" aria-expanded={guideOpen || Boolean(filter)} aria-controls="workspace-setup-tasks" onClick={() => setGuideOpen((open) => !open)} disabled={Boolean(filter)} className={`flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-sm text-left ${focusClass}`}>
               <span>Setup guide</span>
               <span className="flex items-center gap-2 text-xs font-normal text-[#656565] sm:gap-3">
-                <span aria-hidden="true" className="size-5 shrink-0 rounded-full border-4 border-[#efefef]" />
-                <span>0 of {setupTasks.length} tasks completed</span>
+                <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full bg-[#efefef]"
+                  style={completed ? { background: `conic-gradient(#008568 ${100 / setupTasks.length}%, #efefef 0)` } : undefined}>
+                  <span className="size-3 rounded-full bg-white" />
+                </span>
+                <span>{completed ? 1 : 0} of {setupTasks.length} tasks completed</span>
                 <WorkspaceIcon name="chevron" className={`size-4 shrink-0 ${guideOpen || filter ? "rotate-180" : ""}`} />
               </span>
             </button>
@@ -64,14 +74,18 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
               return (
                 <li key={id} className={open ? "rounded-md bg-[#f7f7f7]" : undefined}>
                   <button type="button" aria-expanded={open} aria-controls={`setup-${id}`} onClick={() => setCollapsedTasks((tasks) => open ? [...tasks, id] : tasks.filter((task) => task !== id))} className={`flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-[#f7f7f7] ${focusClass}`}>
-                    <span aria-hidden="true" className="size-5 shrink-0 rounded-full border border-dashed border-[#777]" />
+                    {id === "organization" && completed
+                      ? <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#008568] text-white"><WorkspaceIcon name="check" /><span className="sr-only">Completed</span></span>
+                      : id === "organization" && partial
+                        ? <span className="size-5 shrink-0 rounded-full border-2 border-[#777] bg-[linear-gradient(to_right,transparent_50%,#777_50%)]"><span className="sr-only">In progress</span></span>
+                        : <span aria-hidden="true" className="size-5 shrink-0 rounded-full border border-dashed border-[#777]" />}
                     <span className="flex-1">{name}</span>
                     <WorkspaceIcon name="chevron" className={`size-4 text-[#656565] ${open ? "rotate-180" : ""}`} />
                   </button>
                   <div id={`setup-${id}`} hidden={!open} className="px-3 pb-3 pl-10">
-                    <p className="text-[13px] leading-5 text-[#656565]">{description}</p>
+                    <p className="text-[13px] leading-5 text-[#656565]">{id === "organization" && completed ? "Your organization structure is configured." : id === "organization" && partial ? "Finish setting up your organization." : description}</p>
                     {id === "organization" ? (
-                      <Link href="/overview/organization-setup" className={setupActionClass}>{action}</Link>
+                      <Link href="/overview/organization-setup" className={completed ? manageOrganizationClass : setupActionClass}>{completed ? "Manage organization" : partial ? "Resume setup" : action}</Link>
                     ) : (
                       <button type="button" disabled title="Coming soon" className={setupActionClass}>{action}</button>
                     )}

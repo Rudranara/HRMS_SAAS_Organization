@@ -8,7 +8,7 @@ export type Profile = {
   firstName: string | null;
   lastName: string | null;
   email: string;
-  organization: { name: string; industry: string | null; country: string | null; timeZone: string | null; currency: string | null };
+  organization: { name: string; industry: string | null; country: string | null; timeZone: string | null; currency: string | null; departmentReviewVersion: number; departmentsReviewed: boolean; designationReviewVersion: number; employmentTypeReviewVersion: number; setupStatus: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETE" };
 };
 type AccountSession =
   | { profile: Profile; redirect?: never }
@@ -66,6 +66,35 @@ export async function loadAccountSession(signal: AbortSignal): Promise<AccountSe
   if (!response.ok) throw new Error("Account service unavailable");
   const { data }: { data: Profile } = await response.json();
   return { profile: data };
+}
+
+export function requestWorkLocations(init: RequestInit = {}, id?: string) {
+  return requestWorkspaceResource(`work-locations${id ? `/${encodeURIComponent(id)}` : ""}`, init);
+}
+
+export async function saveOrganizationSetup(): Promise<Pick<Profile["organization"], "setupStatus" | "departmentsReviewed" | "designationReviewVersion" | "employmentTypeReviewVersion">> {
+  const response = await requestWorkspaceResource("organization-setup", { method: "POST" });
+  if (!response.ok) throw new Error("Couldn’t save organization setup.");
+  return (await response.json()).data;
+}
+
+export function requestClassification(kind: "departments" | "designations" | "employmentTypes", init: RequestInit = {}) {
+  return requestWorkspaceResource(kind, init);
+}
+
+export function requestBranches(init: RequestInit = {}, id?: string) {
+  return requestWorkspaceResource(`branches${id ? `/${encodeURIComponent(id)}` : ""}`, init);
+}
+
+async function requestWorkspaceResource(path: string, init: RequestInit) {
+  if (!apiUrl) throw new Error("Account service unavailable");
+  const request = () => fetch(`${apiUrl}/onboarding/profile/${path}`, {
+    ...init, credentials: "include", cache: "no-store",
+    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+  });
+  let response = await request();
+  if (response.status === 401 && await renewSession(apiUrl)) response = await request();
+  return response;
 }
 
 export async function signOutAccount() {

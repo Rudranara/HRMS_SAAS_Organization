@@ -37,6 +37,7 @@ const workLocationTimeZones = [
 ].sort((first, second) => utcOffsetMinutes(first) - utcOffsetMinutes(second) || first.name.localeCompare(second.name, "en"));
 
 export type WorkLocation = {
+  id?: string;
   name: string;
   branch: string;
   details?: {
@@ -76,24 +77,27 @@ function LocationSelect(props: SelectHTMLAttributes<HTMLSelectElement> & { name:
   );
 }
 
-export function AddWorkLocation({ locations, branches, onSave, onClose }: {
+export function AddWorkLocation({ initial, locations, branches, onSave, onClose }: {
+  initial?: WorkLocation;
   locations: WorkLocation[];
   branches: string[];
-  onSave: (location: WorkLocation) => void;
+  onSave: (location: WorkLocation) => Promise<void>;
   onClose: () => void;
 }) {
   const { organization } = useOverviewProfile();
-  const initialRegion = countries.find(({ id }) => id === organization.country?.toUpperCase()) ?? { id: india, name: "India" };
-  const initialTimeZone = workLocationTimeZones.find(({ id }) => id === organization.timeZone)?.id
+  const initialRegion = countries.find(({ id }) => id === (initial?.details?.country ?? organization.country?.toUpperCase())) ?? { id: india, name: "India" };
+  const initialTimeZone = workLocationTimeZones.find(({ id }) => id === (initial?.details?.timeZone ?? organization.timeZone))?.id
     ?? regions.find(({ value }) => value === initialRegion.id.toLowerCase())?.timeZone
     ?? timeZones[0].id;
   const [country, setCountry] = useState(initialRegion);
-  const [selectedState, setSelectedState] = useState<(typeof indianStates)[number] | null>(null);
+  const [selectedState, setSelectedState] = useState<(typeof indianStates)[number] | null>(indianStates.find(({ id }) => id === initial?.details?.state) ?? null);
   const [timeZone, setTimeZone] = useState(initialTimeZone);
-  const [locationType, setLocationType] = useState<(typeof locationTypes)[number] | null>(null);
+  const [locationType, setLocationType] = useState<(typeof locationTypes)[number] | null>(locationTypes.find(({ id }) => id === initial?.details?.type) ?? null);
   const [typeError, setTypeError] = useState(false);
   const [stateError, setStateError] = useState(false);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const isIndia = country.id === india;
   const selectedTimeZone = workLocationTimeZones.find(({ id }) => id === timeZone);
@@ -111,8 +115,9 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
     if (region) setTimeZone(region.timeZone);
   }
 
-  function saveLocation(event: FormEvent<HTMLFormElement>) {
+  async function saveLocation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     const data = new FormData(event.currentTarget);
     const read = (field: string) => String(data.get(field) ?? "").trim();
     const name = read("name");
@@ -132,7 +137,7 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
       return;
     }
 
-    onSave({
+    const location = {
       name,
       branch: read("branch"),
       details: {
@@ -145,18 +150,28 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
         postalCode: read("postalCode"),
         timeZone,
       },
-    });
-    dialog.current?.close();
+    };
+    setSaving(true);
+    setSaveError("");
+    try {
+      await onSave(location);
+      dialog.current?.close();
+    } catch (cause) {
+      setSaveError(cause instanceof Error && cause.message === "That location name is already in use."
+        ? cause.message : "Couldn’t save this location. Try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
-    <dialog ref={dialog} onClose={onClose} aria-labelledby="add-work-location-title"
-      className="fixed inset-0 m-auto h-[calc(100dvh_-_2rem)] max-h-[56.25rem] w-[calc(100%_-_2rem)] max-w-[30rem] overflow-hidden rounded-xl bg-[#f5f5f5] text-[#2e2e2e] shadow-xl backdrop:bg-black/40"
+    <dialog ref={dialog} onClose={onClose} onCancel={(event) => { if (saving) event.preventDefault(); }} aria-labelledby="add-work-location-title"
+      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-[30rem] overflow-hidden bg-[#f5f5f5] text-[#2e2e2e] shadow-xl backdrop:bg-black/40 motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out starting:open:translate-x-full"
     >
       <form onSubmit={saveLocation} className="flex h-full min-h-0 flex-col">
         <header className="flex min-h-[53px] shrink-0 items-center justify-between gap-3 border-b border-[#ededed] bg-white px-4">
-          <h2 id="add-work-location-title" className="text-base leading-6 font-semibold">Add work location</h2>
-          <button type="button" aria-label="Close" onClick={() => dialog.current?.close()}
+          <h2 id="add-work-location-title" className="text-base leading-6 font-semibold">{initial ? "Edit work location" : "Add work location"}</h2>
+          <button type="button" disabled={saving} aria-label="Close" onClick={() => dialog.current?.close()}
             className={`grid size-7 cursor-pointer place-items-center rounded-md text-[#656565] hover:bg-[#f5f5f5] ${focusClass}`}
           >
             <WorkspaceIcon name="close" />
@@ -168,7 +183,7 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
             <h3 id="work-location-details" className="mb-3 text-sm leading-5 font-medium">Location details</h3>
             <div className="space-y-3">
               <LocationField name="name" label="Location name">
-                <input id="work-location-name" name="name" required pattern={String.raw`.*\S.*`} maxLength={120}
+                <input id="work-location-name" name="name" defaultValue={initial?.name} required pattern={String.raw`.*\S.*`} maxLength={120}
                   className={fieldClass} aria-invalid={error ? true : undefined} aria-describedby={error ? "work-location-error" : undefined}
                   onChange={() => setError("")}
                 />
@@ -191,9 +206,9 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
                 />
                 {typeError && <p role="alert" className="text-[13px] text-[#9e2a29]">Select a location type.</p>}
               </LocationField>
-              {branches.length > 0 && (
+              {initial && branches.length > 0 && (
                 <LocationField name="branch" label="Branch" optional>
-                  <LocationSelect name="branch" defaultValue="">
+                  <LocationSelect name="branch" defaultValue={initial?.branch ?? ""}>
                     <option value="">Choose a branch</option>
                     {branches.map((branch) => <option key={branch}>{branch}</option>)}
                   </LocationSelect>
@@ -219,14 +234,14 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
                 />
               </LocationField>
               <LocationField name="addressLine1" label="Address line 1">
-                <input id="work-location-addressLine1" name="addressLine1" autoComplete="address-line1" required pattern={String.raw`.*\S.*`} maxLength={160} className={fieldClass} />
+                <input id="work-location-addressLine1" name="addressLine1" defaultValue={initial?.details?.addressLine1} autoComplete="address-line1" required pattern={String.raw`.*\S.*`} maxLength={160} className={fieldClass} />
               </LocationField>
               <LocationField name="addressLine2" label="Address line 2" optional>
-                <input id="work-location-addressLine2" name="addressLine2" autoComplete="address-line2" maxLength={160} className={fieldClass} />
+                <input id="work-location-addressLine2" name="addressLine2" defaultValue={initial?.details?.addressLine2} autoComplete="address-line2" maxLength={160} className={fieldClass} />
               </LocationField>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 gap-3">
                 <LocationField name="city" label="City">
-                  <input id="work-location-city" name="city" autoComplete="address-level2" required pattern={String.raw`.*\S.*`} maxLength={120} className={fieldClass} />
+                  <input id="work-location-city" name="city" defaultValue={initial?.details?.city} autoComplete="address-level2" required pattern={String.raw`.*\S.*`} maxLength={120} className={fieldClass} />
                 </LocationField>
                 <LocationField name="state" label="State">
                   {isIndia ? (
@@ -250,12 +265,12 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
                       {stateError && <p role="alert" className="text-[13px] text-[#9e2a29]">Select a state.</p>}
                     </>
                   ) : (
-                    <input key={country.id} id="work-location-state" name="state" autoComplete="address-level1" maxLength={120} className={fieldClass} />
+                    <input key={country.id} id="work-location-state" name="state" defaultValue={country.id === initial?.details?.country ? initial?.details?.state : ""} autoComplete="address-level1" maxLength={120} className={fieldClass} />
                   )}
                 </LocationField>
               </div>
               <LocationField name="postalCode" label={isIndia ? "PIN code" : "Postal code"}>
-                <input key={country.id} id="work-location-postalCode" name="postalCode" autoComplete="postal-code" required={isIndia} maxLength={isIndia ? 6 : 20}
+                <input key={country.id} id="work-location-postalCode" name="postalCode" defaultValue={country.id === initial?.details?.country ? initial?.details?.postalCode : ""} autoComplete="postal-code" required={isIndia} maxLength={isIndia ? 6 : 20}
                   inputMode={isIndia ? "numeric" : "text"} pattern={isIndia ? "[1-9][0-9]{5}" : undefined}
                   className={fieldClass}
                 />
@@ -283,8 +298,9 @@ export function AddWorkLocation({ locations, branches, onSave, onClose }: {
         </div>
 
         <footer className="flex shrink-0 justify-end gap-2 border-t border-[#ededed] bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-          <button type="button" className={`${buttonClass} border-[#dfdfdf] bg-[#f5f5f5] hover:bg-[#ededed]`} onClick={() => dialog.current?.close()}>Cancel</button>
-          <button type="submit" className={`${buttonClass} border-[#2e2e2e] bg-[#2e2e2e] text-white hover:bg-[#454545]`}>Save</button>
+          {saveError && <p role="alert" className="mr-auto text-[13px] text-[#9e2a29]">{saveError}</p>}
+          <button type="button" disabled={saving} className={`${buttonClass} border-[#dfdfdf] bg-[#f5f5f5] hover:bg-[#ededed]`} onClick={() => dialog.current?.close()}>Cancel</button>
+          <button type="submit" disabled={saving} className={`${buttonClass} border-[#2e2e2e] bg-[#2e2e2e] text-white hover:bg-[#454545]`}>{saving ? "Saving…" : initial ? "Update location" : "Save"}</button>
         </footer>
       </form>
     </dialog>
