@@ -1,6 +1,7 @@
 "use client";
 
 import { twoFactorRequiredPath } from "./sign-in-flow";
+import type { Schedule } from "./overview/work-schedules/schedule-storage";
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
@@ -8,8 +9,10 @@ export type Profile = {
   firstName: string | null;
   lastName: string | null;
   email: string;
-  organization: { name: string; industry: string | null; country: string | null; timeZone: string | null; currency: string | null; departmentReviewVersion: number; departmentsReviewed: boolean; designationReviewVersion: number; employmentTypeReviewVersion: number; setupStatus: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETE" };
+  organization: { id: string; name: string; industry: string | null; country: string | null; timeZone: string | null; currency: string | null; departmentReviewVersion: number; departmentsReviewed: boolean; designationReviewVersion: number; employmentTypeReviewVersion: number; setupStatus: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETE"; workScheduleVersion: number };
 };
+
+type WorkScheduleSnapshot = { organizationId: string; version: number; schedules: Schedule[] | null };
 type AccountSession =
   | { profile: Profile; redirect?: never }
   | { profile?: never; redirect: "/sign-in" | "/onboarding" | typeof twoFactorRequiredPath };
@@ -84,6 +87,31 @@ export function requestClassification(kind: "departments" | "designations" | "em
 
 export function requestBranches(init: RequestInit = {}, id?: string) {
   return requestWorkspaceResource(`branches${id ? `/${encodeURIComponent(id)}` : ""}`, init);
+}
+
+export async function loadWorkSchedules(organizationId: string, signal: AbortSignal): Promise<WorkScheduleSnapshot> {
+  const response = await requestWorkspaceResource("work-schedules", { signal });
+  if (!response.ok) throw new Error("Couldn’t load work schedules.");
+  const { data }: { data: WorkScheduleSnapshot } = await response.json();
+  if (data.organizationId !== organizationId) throw new Error("Your workspace changed. Reopen work schedule setup.");
+  return data;
+}
+
+export async function saveWorkSchedules(organizationId: string, version: number, schedules: Schedule[]) {
+  const response = await requestWorkspaceResource("work-schedules", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ organizationId, version, schedules }),
+  });
+  if (!response.ok) {
+    const feedback = await response.json().catch(() => null);
+    const details = Array.isArray(feedback?.errors) ? feedback.errors[0]?.message : undefined;
+    throw new Error(typeof details === "string" ? details
+      : typeof feedback?.message === "string" && response.status < 500 ? feedback.message
+        : "Couldn’t save work schedules. Please try again.");
+  }
+  const { data }: { data: WorkScheduleSnapshot } = await response.json();
+  if (data.organizationId !== organizationId || !data.schedules) throw new Error("Couldn’t verify the saved work schedules.");
+  return { version: data.version, schedules: data.schedules };
 }
 
 async function requestWorkspaceResource(path: string, init: RequestInit) {

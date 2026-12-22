@@ -39,7 +39,9 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
   const { organization } = useOverviewProfile();
   const completed = organization.setupStatus === "COMPLETE";
   const partial = organization.setupStatus === "IN_PROGRESS";
-  const [collapsedTasks, setCollapsedTasks] = useState(() => setupTasks.filter(({ id }) => id !== "organization" && !(completed && id === "schedules")).map(({ id }) => id));
+  const schedulesComplete = organization.workScheduleVersion > 0;
+  const completedCount = Number(completed) + Number(schedulesComplete);
+  const [collapsedTasks, setCollapsedTasks] = useState(() => setupTasks.filter(({ id }) => id !== "organization" && !(completed && !schedulesComplete && id === "schedules")).map(({ id }) => id));
   const [guideOpen, setGuideOpen] = useState(true);
 
   const filter = query.trim().toLowerCase();
@@ -59,10 +61,10 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
               <span>Setup guide</span>
               <span className="flex items-center gap-2 text-xs font-normal text-[#656565] sm:gap-3">
                 <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full bg-[#efefef]"
-                  style={completed ? { background: `conic-gradient(#008568 ${100 / setupTasks.length}%, #efefef 0)` } : undefined}>
+                  style={completedCount ? { background: `conic-gradient(#008568 ${100 * completedCount / setupTasks.length}%, #efefef 0)` } : undefined}>
                   <span className="size-3 rounded-full bg-white" />
                 </span>
-                <span>{completed ? 1 : 0} of {setupTasks.length} tasks completed</span>
+                <span>{completedCount} of {setupTasks.length} tasks completed</span>
                 <WorkspaceIcon name="chevron" className={`size-4 shrink-0 ${guideOpen || filter ? "rotate-180" : ""}`} />
               </span>
             </button>
@@ -71,10 +73,11 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
           <ul id="workspace-setup-tasks" hidden={!guideOpen && !filter} className="mt-4 space-y-1">
             {visibleTasks.map(({ id, name, description, action }) => {
               const open = !collapsedTasks.includes(id);
+              const taskComplete = id === "organization" ? completed : id === "schedules" && schedulesComplete;
               return (
                 <li key={id} className={open ? "rounded-md bg-[#f7f7f7]" : undefined}>
                   <button type="button" aria-expanded={open} aria-controls={`setup-${id}`} onClick={() => setCollapsedTasks((tasks) => open ? [...tasks, id] : tasks.filter((task) => task !== id))} className={`flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-[#f7f7f7] ${focusClass}`}>
-                    {id === "organization" && completed
+                    {taskComplete
                       ? <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#008568] text-white"><WorkspaceIcon name="check" /><span className="sr-only">Completed</span></span>
                       : id === "organization" && partial
                         ? <span className="size-5 shrink-0 rounded-full border-2 border-[#777] bg-[linear-gradient(to_right,transparent_50%,#777_50%)]"><span className="sr-only">In progress</span></span>
@@ -86,6 +89,8 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
                     <p className="text-[13px] leading-5 text-[#656565]">{id === "organization" && completed ? "Your organization structure is configured." : id === "organization" && partial ? "Finish setting up your organization." : description}</p>
                     {id === "organization" ? (
                       <Link href="/overview/organization-setup" className={completed ? manageOrganizationClass : setupActionClass}>{completed ? "Manage organization" : partial ? "Resume setup" : action}</Link>
+                    ) : id === "schedules" ? (
+                      <Link href="/overview/work-schedules" className={schedulesComplete ? manageOrganizationClass : setupActionClass}>{schedulesComplete ? "Manage schedules" : action}</Link>
                     ) : (
                       <button type="button" disabled title="Coming soon" className={setupActionClass}>{action}</button>
                     )}

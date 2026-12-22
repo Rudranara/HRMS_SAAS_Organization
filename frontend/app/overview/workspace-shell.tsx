@@ -44,7 +44,7 @@ export type WorkspaceContent = {
 };
 
 export function WorkspaceShell({ section, children }: {
-  section: "overview" | "organization-setup";
+  section: "overview" | "organization-setup" | "work-schedules";
   children: (content: WorkspaceContent) => ReactNode;
 }) {
   const { organization } = useOverviewProfile();
@@ -107,7 +107,14 @@ export function WorkspaceShell({ section, children }: {
         <div className="flex min-h-16 flex-wrap items-center gap-3 border-b border-[#ebebeb] bg-white px-4 py-2 lg:px-0">
           <div className="min-w-0 flex-1 lg:flex-none lg:w-60 lg:px-4"><Brand organization={organization?.name} /></div>
           <div className="hidden items-center gap-2 text-[13px] text-[#565656] lg:flex lg:pl-3">
-            Workspace <WorkspaceIcon name="right" className="size-3" /> <span className="text-[#242424]">Getting started</span>
+            Workspace <WorkspaceIcon name="right" className="size-3" />
+            {section === "work-schedules" ? (
+              <>
+                <Link href="/overview" className={`rounded-sm hover:underline ${focusClass}`}>Getting started</Link>
+                <WorkspaceIcon name="right" className="size-3" />
+                <span aria-current="page" className="text-[#242424]">Work schedule setup</span>
+              </>
+            ) : <span className="text-[#242424]">Getting started</span>}
           </div>
           <label className="order-last flex min-h-9 w-full items-center gap-2 rounded-lg border border-[#dedede] bg-[#f8f8f8] px-2.5 text-[#666] focus-within:ring-2 focus-within:ring-[#007861] sm:order-none sm:ml-auto sm:w-60 lg:mr-0">
             <WorkspaceIcon name="search" />
