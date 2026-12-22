@@ -22,6 +22,8 @@ model Organization {
   employmentTypes Json?
   employmentTypeReviewVersion Int @default(-1)
   setupStatus OrganizationSetupStatus @default(NOT_STARTED)
+  workSchedules Json?
+  workScheduleVersion Int @default(0)
   ownerEmail String? @unique @db.VarChar(254)
   owner     SignupPassword? @relation(fields: [ownerEmail], references: [email], onDelete: SetNull)
   website   String?  @db.VarChar(2048)

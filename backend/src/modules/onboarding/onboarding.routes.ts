@@ -13,6 +13,7 @@ import passkeyEnrollmentRoutes from "./passkey-enrollment.routes.js";
 import { profileAccessTokenSessionHash } from "./profile-access-token.js";
 import { readProfileRefreshToken } from "./profile-refresh-token.js";
 import { clearProfileTokenCookies, profileAccessCookie, profileRefreshCookie } from "./profile-token-cookies.js";
+import { loadWorkSchedules, saveWorkSchedules } from "./work-schedules.js";
 
 const router = Router();
 router.use("/totp", totpEnrollmentRoutes);
@@ -67,7 +68,7 @@ async function requireWorkspaceProfile(req: Request) {
     select: {
       firstName: true, lastName: true, email: true,
       onboardingSetupOnly: true,
-      organization: { select: { id: true, name: true, industry: true, country: true, timeZone: true, currency: true, departmentReviewVersion: true, departmentsReviewed: true, designationReviewVersion: true, employmentTypeReviewVersion: true, setupStatus: true } },
+      organization: { select: { id: true, name: true, industry: true, country: true, timeZone: true, currency: true, departmentReviewVersion: true, departmentsReviewed: true, designationReviewVersion: true, employmentTypeReviewVersion: true, setupStatus: true, workScheduleVersion: true } },
       totpEnrollment: { select: { id: true } },
     },
   });
@@ -118,11 +119,27 @@ router.get("/profile/work-locations", async (req, res) => {
   sendSuccess(res, "Work locations.", rows);
 });
 
-async function locationWriteContext(req: Request, res: Response) {
+async function requireWorkspaceWrite(req: Request, res: Response) {
   res.setHeader("Cache-Control", "no-store");
   if (req.get("Origin") !== new URL(env.FRONTEND_URL).origin) throw new ApiError("This request origin is not allowed.", HTTP_STATUS.FORBIDDEN);
-  return (await requireWorkspaceProfile(req)).organization.id;
+  return requireWorkspaceProfile(req);
 }
+
+async function locationWriteContext(req: Request, res: Response) {
+  return (await requireWorkspaceWrite(req, res)).organization.id;
+}
+
+router.get("/profile/work-schedules", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { organization, email } = await requireWorkspaceProfile(req);
+  sendSuccess(res, "Work schedules loaded.", await loadWorkSchedules(organization.id, email));
+});
+
+router.put("/profile/work-schedules", async (req, res) => {
+  const { organization, email } = await requireWorkspaceWrite(req, res);
+  if (!req.is("application/json")) throw new ApiError("Submit work schedules as JSON.", HTTP_STATUS.BAD_REQUEST);
+  sendSuccess(res, "Work schedules saved.", await saveWorkSchedules(organization.id, email, req.body));
+});
 
 const branchFields = { id: true, name: true, code: true } as const;
 router.post("/profile/organization-setup", async (req, res) => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { focusClass } from "@/components/account-ui";
 import { loadAccountSession, saveOrganizationSetup, signOutAccount, type Profile } from "../account-session";
 import { WorkspaceIcon } from "./workspace-icon";
@@ -12,11 +12,18 @@ type ProfileState =
 
 const ProfileContext = createContext<ProfileState | null>(null);
 const SaveSetupContext = createContext<(() => Promise<void>) | null>(null);
+const ScheduleProgressContext = createContext<((organizationId: string, version: number) => void) | null>(null);
 
 export function useSaveOrganizationSetup() {
   const save = useContext(SaveSetupContext);
   if (!save) throw new Error("Organization setup requires a profile provider");
   return save;
+}
+
+export function useUpdateScheduleProgress() {
+  const update = useContext(ScheduleProgressContext);
+  if (!update) throw new Error("Work schedule progress requires a profile provider");
+  return update;
 }
 
 export function OverviewProfileProvider({ children }: { children: ReactNode }) {
@@ -47,7 +54,11 @@ export function OverviewProfileProvider({ children }: { children: ReactNode }) {
         if (session.redirect) {
           router.replace(session.redirect);
         } else {
-          setProfile({ status: "loaded", account: session.profile });
+          const account = session.profile;
+          setProfile((current) => current.status === "loaded" && current.account.organization.id === account.organization.id
+            && current.account.organization.workScheduleVersion > account.organization.workScheduleVersion
+            ? { status: "loaded", account: { ...account, organization: { ...account.organization, workScheduleVersion: current.account.organization.workScheduleVersion } } }
+            : { status: "loaded", account });
         }
       } catch {
         if (!background && !controller.signal.aborted) setProfile({ status: "unavailable" });
@@ -77,7 +88,20 @@ export function OverviewProfileProvider({ children }: { children: ReactNode }) {
     } } : current);
   }
 
-  return <ProfileContext.Provider value={profile}><SaveSetupContext.Provider value={saveSetup}>{children}</SaveSetupContext.Provider></ProfileContext.Provider>;
+  const updateScheduleProgress = useCallback((organizationId: string, version: number) => {
+    setProfile((current) => current.status === "loaded" && current.account.organization.id === organizationId
+      && version > current.account.organization.workScheduleVersion
+      ? { status: "loaded", account: { ...current.account, organization: { ...current.account.organization, workScheduleVersion: version } } }
+      : current);
+  }, []);
+
+  return (
+    <ProfileContext.Provider value={profile}>
+      <SaveSetupContext.Provider value={saveSetup}>
+        <ScheduleProgressContext.Provider value={updateScheduleProgress}>{children}</ScheduleProgressContext.Provider>
+      </SaveSetupContext.Provider>
+    </ProfileContext.Provider>
+  );
 }
 
 export function OverviewGate({ children }: { children: ReactNode }) {
@@ -92,10 +116,15 @@ export function OverviewGate({ children }: { children: ReactNode }) {
   );
 }
 
-export function useOverviewProfile() {
+export function useLoadedOverviewProfile() {
   const profile = useContext(ProfileContext);
-  if (profile?.status !== "loaded") throw new Error("Overview requires an account session");
-  return profile.account;
+  return profile?.status === "loaded" ? profile.account : undefined;
+}
+
+export function useOverviewProfile() {
+  const account = useLoadedOverviewProfile();
+  if (!account) throw new Error("Overview requires an account session");
+  return account;
 }
 
 export function OverviewProfile({ compact = false }: { compact?: boolean }) {
