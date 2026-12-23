@@ -13,7 +13,7 @@ import passkeyEnrollmentRoutes from "./passkey-enrollment.routes.js";
 import { profileAccessTokenSessionHash } from "./profile-access-token.js";
 import { readProfileRefreshToken } from "./profile-refresh-token.js";
 import { clearProfileTokenCookies, profileAccessCookie, profileRefreshCookie } from "./profile-token-cookies.js";
-import { loadWorkSchedules, saveWorkSchedules } from "./work-schedules.js";
+import { completeAttendanceSetup, loadWorkSchedules, saveWorkSchedules } from "./work-schedules.js";
 
 const router = Router();
 router.use("/totp", totpEnrollmentRoutes);
@@ -68,7 +68,7 @@ async function requireWorkspaceProfile(req: Request) {
     select: {
       firstName: true, lastName: true, email: true,
       onboardingSetupOnly: true,
-      organization: { select: { id: true, name: true, industry: true, country: true, timeZone: true, currency: true, departmentReviewVersion: true, departmentsReviewed: true, designationReviewVersion: true, employmentTypeReviewVersion: true, setupStatus: true, workScheduleVersion: true } },
+      organization: { select: { id: true, name: true, industry: true, country: true, timeZone: true, currency: true, departmentReviewVersion: true, departmentsReviewed: true, designationReviewVersion: true, employmentTypeReviewVersion: true, setupStatus: true, workScheduleVersion: true, attendanceSetupCompleted: true } },
       totpEnrollment: { select: { id: true } },
     },
   });
@@ -139,6 +139,12 @@ router.put("/profile/work-schedules", async (req, res) => {
   const { organization, email } = await requireWorkspaceWrite(req, res);
   if (!req.is("application/json")) throw new ApiError("Submit work schedules as JSON.", HTTP_STATUS.BAD_REQUEST);
   sendSuccess(res, "Work schedules saved.", await saveWorkSchedules(organization.id, email, req.body));
+});
+
+router.put("/profile/attendance-setup", async (req, res) => {
+  const { organization, email } = await requireWorkspaceWrite(req, res);
+  if (!req.is("application/json")) throw new ApiError("Submit attendance setup as JSON.", HTTP_STATUS.BAD_REQUEST);
+  sendSuccess(res, "Attendance setup saved.", await completeAttendanceSetup(organization.id, email, req.body));
 });
 
 const branchFields = { id: true, name: true, code: true } as const;

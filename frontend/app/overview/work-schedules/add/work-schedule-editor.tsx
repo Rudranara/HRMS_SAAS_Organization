@@ -8,13 +8,17 @@ import { WorkspaceIcon } from "../../workspace-icon";
 import { WorkspaceShell } from "../../workspace-shell";
 import { ScheduleLoadFeedback, useScheduleDraft } from "../schedule-draft";
 import { BreakDrawer } from "./break-drawer";
-import { ScheduleTypePicker } from "./schedule-type-picker";
+import { DescriptiveSelect } from "./descriptive-select";
 import { TimeInput } from "./time-input";
 import { breakRequiredOnDay, breakRules, dayTotals, formatDuration, formatTime, hasWorkingHours, paidHoursForDay, scheduleBreaks, scheduleError, shiftForDay, weekdays, type Schedule, type ScheduleBreak, type Shift } from "../schedule-storage";
 
 const listPath = "/overview/work-schedules";
 const emptySchedule: Schedule = { id: "", name: "", days: [], start: "", end: "", hours: 0, breakMinutes: 0, breaks: [] };
 const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const scheduleTypes = [
+  { value: "fixed", label: "Fixed schedule", description: "Employees work set hours on specified days." },
+  { value: "flexible", label: "Flexible schedule", description: "Employees complete required hours with flexible start and end times." },
+] as const;
 const button = `inline-flex min-h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 text-[13px] leading-5 font-medium ${focusClass}`;
 const secondary = `${button} border-[#dedede] bg-[#f5f5f5] hover:bg-[#ededed]`;
 const primary = `${button} border-[#2e2e2e] bg-[#2e2e2e] text-white hover:bg-[#454545]`;
@@ -139,8 +143,8 @@ function EditorForm({ schedule }: { schedule: Schedule }) {
 
             <section aria-labelledby="working-pattern" className={card}>
               <h2 id="working-pattern" className="mb-3 text-sm font-medium">Working pattern</h2>
-              <ScheduleTypePicker flexible={Boolean(row.flexible)} onChange={(flexible) => update({ flexible })} />
-              {row.flexible && <p className={helper}>Employees complete required hours with flexible start and end times.</p>}
+              <DescriptiveSelect label="Schedule type" options={scheduleTypes} value={row.flexible ? "flexible" : "fixed"}
+                onChange={(type) => update({ flexible: type === "flexible" })} />
               <fieldset className="mt-3">
                 <legend className="text-[13px]">Working days</legend>
                 <div className="mt-1 grid grid-cols-4 gap-1.5 sm:grid-cols-7">
@@ -186,7 +190,7 @@ function EditorForm({ schedule }: { schedule: Schedule }) {
                 <>
                   <ul className="mt-4 divide-y divide-[#ededed] border-y border-[#ededed]">
                     {breaks.map((item) => <BreakRow key={item.id} item={item} schedule={row} onEdit={() => setEditingBreak(item)}
-                      onDuplicate={() => setEditingBreak({ ...item, id: crypto.randomUUID(), name: `${item.name.slice(0, 93)} (copy)` })}
+                      onDuplicate={() => updateBreaks([...breaks, { ...item, id: crypto.randomUUID(), name: `${item.name.slice(0, 93)} (copy)` }])}
                       onDelete={() => updateBreaks(breaks.filter(({ id }) => id !== item.id))} />)}
                   </ul>
                   <p className="mt-3 flex justify-between gap-2 text-[13px]" aria-live="polite">
@@ -216,6 +220,8 @@ function BreakRow({ item, schedule, onEdit, onDuplicate, onDelete }: {
   onDelete: () => void;
 }) {
   const rules = breakRules(item);
+  const icon = /\b(?:lunch|meal|breakfast|dinner)\b/i.test(item.name) ? "meal"
+    : /\b(?:tea|coffee)\b/i.test(item.name) ? "cup" : "clock";
   const timing = item.timing === "window" && item.window ? `Time window ${formatTime(item.window.start)} – ${formatTime(item.window.end)}`
     : item.timing === "flexible" ? "Flexible timing"
       : item.timing === "threshold" ? `Conditional · after ${item.offset} min worked` : "Fixed timing";
@@ -226,10 +232,15 @@ function BreakRow({ item, schedule, onEdit, onDuplicate, onDelete }: {
 
   return (
     <li className="flex items-center justify-between gap-2 py-3">
-      <div className="min-w-0 break-words text-[13px]">
-        <p className="font-medium">{item.name}</p>
-        <p className={helper}>{item.duration} min{frequency} · {item.paid ? "Paid" : "Unpaid"} · {timing}{rules.days ? ` · ${weekdays.filter((day) => rules.days?.includes(day)).join(", ")}` : ""}</p>
-        {requiredDays && <p className={helper}>{requiredDays.length ? `Required on ${requiredDays.join(", ")}` : "Optional on the scheduled days"}</p>}
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-[#f5f5f5] text-[#656565]">
+          <WorkspaceIcon name={icon} />
+        </span>
+        <div className="min-w-0 break-words text-[13px]">
+          <p className="font-medium">{item.name}</p>
+          <p className={helper}>{item.duration} min{frequency} · {item.paid ? "Paid" : "Unpaid"} · {timing}{rules.days ? ` · ${weekdays.filter((day) => rules.days?.includes(day)).join(", ")}` : ""}</p>
+          {requiredDays && <p className={helper}>{requiredDays.length ? `Required on ${requiredDays.join(", ")}` : "Optional on the scheduled days"}</p>}
+        </div>
       </div>
       <details name="schedule-break-actions" className="group relative" onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;

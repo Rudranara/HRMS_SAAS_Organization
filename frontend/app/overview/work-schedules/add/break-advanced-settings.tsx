@@ -4,11 +4,28 @@ import type { ReactNode } from "react";
 import { focusClass } from "@/components/account-ui";
 import { WorkspaceIcon } from "../../workspace-icon";
 import { breakRecordingOptions, permittedBreakDuration, weekdays, type BreakRules, type ScheduleBreak } from "../schedule-storage";
+import { DescriptiveSelect } from "./descriptive-select";
 
 const divider = "space-y-3 border-t border-[#ededed] py-4 first:border-0 first:pt-0 last:pb-0";
 const field = `block min-h-[34px] w-full rounded-md border border-[#a3a3a3] bg-white px-3 py-1.5 disabled:border-[#dedede] disabled:text-[#999] ${focusClass}`;
 const hint = "block text-xs leading-4 text-[#656565]";
 const choice = `mt-0.5 size-4 shrink-0 accent-[#303030] ${focusClass}`;
+const requirements = [
+  { value: "mandatory", label: "Mandatory", description: "Employees must take this break." },
+  { value: "optional", label: "Optional", description: "Employees can choose whether to take this break." },
+  { value: "conditional", label: "Conditional", description: "Required only when the shift meets the specified duration." },
+] as const;
+const frequencies = [
+  { value: "once", label: "Once per shift", description: "Take the break once during each shift." },
+  { value: "multiple", label: "Multiple times", description: "Take the break a specified number of times per shift." },
+  { value: "recurring", label: "Recurring", description: "Take the break at regular intervals based on time worked." },
+] as const;
+const recordingMethods = [
+  { value: "employee", label: "Employee recorded", description: "Employees record the start and end of their breaks." },
+  { value: "automatic", label: "Automatic", description: "Break time is calculated from the configured rules." },
+  { value: "manager", label: "Manager recorded", description: "Managers record breaks on behalf of employees." },
+  { value: "none", label: "No recording", description: "Break times are not recorded.", hidden: true },
+] as const;
 
 export function BreakAdvancedSettings({ rules, timing, duration, workingDays, scheduledStart, defaultOpen, onChange }: {
   rules: BreakRules;
@@ -24,7 +41,6 @@ export function BreakAdvancedSettings({ rules, timing, duration, workingDays, sc
   const fixed = timing === "fixed";
   const frequency = fixed ? "once" : rules.frequency;
   const conditional = rules.requirement === "conditional";
-  const mandatory = rules.requirement === "mandatory";
   const { usesBreakRecords, canFlagMissed, canRemindEnd, canNotifyManagers, values } = breakRecordingOptions(rules, scheduledStart);
   const extendedCutoff = permittedBreakDuration(duration, rules);
 
@@ -37,20 +53,8 @@ export function BreakAdvancedSettings({ rules, timing, duration, workingDays, sc
       <div className="mx-3 border-t border-[#ededed] pt-3 pb-3">
         <section aria-labelledby="break-rules" className={divider}>
           <h3 id="break-rules" className="text-sm font-medium">Break rules</h3>
-          <div className="space-y-1">
-            <label htmlFor="break-requirement" className="block">Break requirement</label>
-            <select id="break-requirement" className={field} value={rules.requirement}
-              onChange={(event) => {
-                const requirement = event.target.value as BreakRules["requirement"];
-                onChange(requirement === "optional" ? { requirement, flagMissed: false } : { requirement });
-              }}>
-              <option value="mandatory">Mandatory</option>
-              <option value="optional">Optional</option>
-              <option value="conditional">Conditional</option>
-            </select>
-            <p className={hint}>{conditional ? "Required only when the shift meets the specified duration."
-              : mandatory ? "Employees are required to take this break." : "Employees can choose whether to take this break."}</p>
-          </div>
+          <DescriptiveSelect label="Break requirement" options={requirements} value={rules.requirement}
+            onChange={(requirement) => onChange(requirement === "optional" ? { requirement, flagMissed: false } : { requirement })} />
           {conditional && <div className="space-y-1">
             <label htmlFor="minimum-shift-duration" className="block">Minimum shift duration</label>
             <div className="flex min-h-[34px] items-center gap-2 rounded-md border border-[#a3a3a3] bg-white pr-3 focus-within:ring-2 focus-within:ring-[#007861]">
@@ -62,17 +66,8 @@ export function BreakAdvancedSettings({ rules, timing, duration, workingDays, sc
               <span id="minimum-shift-duration-unit" className={`shrink-0 ${hint}`}>hours</span>
             </div>
           </div>}
-          <div className="space-y-1">
-            <label htmlFor="break-frequency" className="block">Frequency</label>
-            <select id="break-frequency" className={field} value={frequency} disabled={fixed}
-              onChange={(event) => onChange({ frequency: event.target.value as BreakRules["frequency"] })}>
-              <option value="once">Once per shift</option>
-              <option value="multiple">Multiple times</option>
-              <option value="recurring">Recurring</option>
-            </select>
-            <p className={hint}>{frequency === "once" ? "Take the break once during each shift."
-              : frequency === "multiple" ? "Take the break a specified number of times per shift." : "Take the break at regular intervals based on time worked."}</p>
-          </div>
+          <DescriptiveSelect label="Break frequency" options={frequencies} value={frequency} disabled={fixed}
+            onChange={(frequency) => onChange({ frequency })} />
           {frequency === "multiple" && <div className={timed ? "grid gap-3 sm:grid-cols-2" : undefined}>
             <NumberField label="Breaks per shift" value={rules.occurrences} min={2} required onChange={(occurrences) => onChange({ occurrences })} />
             {timed && <NumberField label="Repeat every (minutes)" value={rules.interval} onChange={(interval) => onChange({ interval })} />}
@@ -135,24 +130,10 @@ export function BreakAdvancedSettings({ rules, timing, duration, workingDays, sc
 
         <section aria-labelledby="break-recording" className={divider}>
           <h3 id="break-recording" className="text-sm font-medium">Break recording</h3>
-          <div className="space-y-1">
-            <label htmlFor="break-recording-method" className="block">Recording method</label>
-            <select id="break-recording-method" className={field} value={rules.recording}
-              onChange={(event) => onChange({ recording: event.target.value as BreakRules["recording"] })}>
-              <option value="employee">Employee recorded</option>
-              <option value="manager">Manager recorded</option>
-              <option value="automatic">Automatic</option>
-              <option value="none">No recording</option>
-            </select>
-            <p className={hint}>{rules.recording === "employee" ? "Employees record the start and end of their breaks."
-              : rules.recording === "manager" ? "Managers record breaks on behalf of employees."
-                : rules.recording === "automatic" ? "Break time is calculated from the configured rules." : "Break times are not recorded."}</p>
-          </div>
+          <DescriptiveSelect label="Recording method" options={recordingMethods} value={rules.recording}
+            onChange={(recording) => onChange({ recording })} />
           <Toggle label="Allow break correction requests" disabled={!usesBreakRecords} checked={values.corrections}
-            onChange={(corrections) => onChange({ corrections })}>
-            {rules.recording === "automatic" ? "Correction requests are required for automatically calculated breaks."
-              : usesBreakRecords ? "Employees can request corrections to their recorded breaks." : "Requires a recorded or calculated break."}
-          </Toggle>
+            onChange={(corrections) => onChange({ corrections })} />
         </section>
 
         <section aria-labelledby="break-exceptions" className={divider}>

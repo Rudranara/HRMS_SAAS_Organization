@@ -82,6 +82,22 @@ export async function loadWorkSchedules(organizationId: string, ownerEmail: stri
   };
 }
 
+export async function completeAttendanceSetup(organizationId: string, ownerEmail: string, input: unknown) {
+  const request = requestSchema.pick({ organizationId: true, version: true }).parse(input);
+  if (request.organizationId !== organizationId) throw new ApiError("Your workspace changed. Reopen attendance setup.", 409);
+  const { schedules, version } = await loadWorkSchedules(organizationId, ownerEmail);
+  if (request.version !== version) throw new ApiError("Work schedules changed. Reopen attendance setup.", 409);
+  if (!schedules || version < 1 || !hasActiveDefault(schedules)) {
+    throw new ApiError("Save your work schedules before completing attendance setup.", 422);
+  }
+  const result = await prisma.organization.updateMany({
+    where: { id: organizationId, ownerEmail, setupStatus: "COMPLETE", workScheduleVersion: version },
+    data: { attendanceSetupCompleted: true },
+  });
+  if (!result.count) throw new ApiError("Complete organization setup and reload attendance setup before saving.", 409);
+  return { organizationId, attendanceSetupCompleted: true };
+}
+
 export async function saveWorkSchedules(organizationId: string, ownerEmail: string, input: unknown) {
   const request = requestSchema.parse(input);
   if (request.organizationId !== organizationId) throw new ApiError("Your workspace changed. Open the schedule list again.", 409);

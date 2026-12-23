@@ -30,7 +30,8 @@ export function Overview() {
   const { organization } = useOverviewProfile();
   return (
     <WorkspaceShell section="overview">
-      {(workspace) => <OverviewContent key={organization.setupStatus} {...workspace} />}
+      {(workspace) => <OverviewContent
+        key={`${organization.setupStatus}:${organization.workScheduleVersion > 0}:${Boolean(organization.attendanceSetupCompleted)}`} {...workspace} />}
     </WorkspaceShell>
   );
 }
@@ -40,8 +41,14 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
   const completed = organization.setupStatus === "COMPLETE";
   const partial = organization.setupStatus === "IN_PROGRESS";
   const schedulesComplete = organization.workScheduleVersion > 0;
-  const completedCount = Number(completed) + Number(schedulesComplete);
-  const [collapsedTasks, setCollapsedTasks] = useState(() => setupTasks.filter(({ id }) => id !== "organization" && !(completed && !schedulesComplete && id === "schedules")).map(({ id }) => id));
+  const attendanceReady = completed && schedulesComplete;
+  const attendanceComplete = attendanceReady && Boolean(organization.attendanceSetupCompleted);
+  const completedCount = Number(completed) + Number(schedulesComplete) + Number(attendanceComplete);
+  const progress = 100 * completedCount / setupTasks.length;
+  const defaultTask = !completed ? "organization" : !schedulesComplete ? "schedules" : !attendanceComplete ? "attendance" : "organization";
+  const [collapsedTasks, setCollapsedTasks] = useState(() => setupTasks
+    .filter(({ id }) => id !== defaultTask && (id !== "organization" || defaultTask === "attendance"))
+    .map(({ id }) => id));
   const [guideOpen, setGuideOpen] = useState(true);
 
   const filter = query.trim().toLowerCase();
@@ -61,10 +68,10 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
               <span>Setup guide</span>
               <span className="flex items-center gap-2 text-xs font-normal text-[#656565] sm:gap-3">
                 <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full bg-[#efefef]"
-                  style={completedCount ? { background: `conic-gradient(#008568 ${100 * completedCount / setupTasks.length}%, #efefef 0)` } : undefined}>
+                  style={completedCount ? { background: `conic-gradient(#008568 ${progress}%, #efefef 0)` } : undefined}>
                   <span className="size-3 rounded-full bg-white" />
                 </span>
-                <span>{completedCount} of {setupTasks.length} tasks completed</span>
+                <span>{completedCount} of {setupTasks.length} tasks completed ({progress}%)</span>
                 <WorkspaceIcon name="chevron" className={`size-4 shrink-0 ${guideOpen || filter ? "rotate-180" : ""}`} />
               </span>
             </button>
@@ -73,7 +80,7 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
           <ul id="workspace-setup-tasks" hidden={!guideOpen && !filter} className="mt-4 space-y-1">
             {visibleTasks.map(({ id, name, description, action }) => {
               const open = !collapsedTasks.includes(id);
-              const taskComplete = id === "organization" ? completed : id === "schedules" && schedulesComplete;
+              const taskComplete = id === "organization" ? completed : id === "schedules" ? schedulesComplete : id === "attendance" && attendanceComplete;
               return (
                 <li key={id} className={open ? "rounded-md bg-[#f7f7f7]" : undefined}>
                   <button type="button" aria-expanded={open} aria-controls={`setup-${id}`} onClick={() => setCollapsedTasks((tasks) => open ? [...tasks, id] : tasks.filter((task) => task !== id))} className={`flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-[#f7f7f7] ${focusClass}`}>
@@ -91,8 +98,10 @@ function OverviewContent({ query, openSupport, supportPending, supportStatus }: 
                       <Link href="/overview/organization-setup" className={completed ? manageOrganizationClass : setupActionClass}>{completed ? "Manage organization" : partial ? "Resume setup" : action}</Link>
                     ) : id === "schedules" ? (
                       <Link href="/overview/work-schedules" className={schedulesComplete ? manageOrganizationClass : setupActionClass}>{schedulesComplete ? "Manage schedules" : action}</Link>
+                    ) : id === "attendance" && attendanceReady ? (
+                      <Link href="/overview/attendance-setup" className={attendanceComplete ? manageOrganizationClass : setupActionClass}>{attendanceComplete ? "Manage attendance" : action}</Link>
                     ) : (
-                      <button type="button" disabled title="Coming soon" className={setupActionClass}>{action}</button>
+                      <button type="button" disabled title={id === "attendance" ? "Complete organization and work schedule setup first" : "Coming soon"} className={setupActionClass}>{action}</button>
                     )}
                   </div>
                 </li>
