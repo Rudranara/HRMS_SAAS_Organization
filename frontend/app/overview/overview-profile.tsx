@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { focusClass } from "@/components/account-ui";
-import { loadAccountSession, saveOrganizationSetup, signOutAccount, type Profile } from "../account-session";
+import { loadAccountSession, saveAttendanceSetup, saveOrganizationSetup, signOutAccount, type Profile } from "../account-session";
 import { WorkspaceIcon } from "./workspace-icon";
 
 type ProfileState =
@@ -13,6 +13,13 @@ type ProfileState =
 const ProfileContext = createContext<ProfileState | null>(null);
 const SaveSetupContext = createContext<(() => Promise<void>) | null>(null);
 const ScheduleProgressContext = createContext<((organizationId: string, version: number) => void) | null>(null);
+const SaveAttendanceContext = createContext<typeof saveAttendanceSetup | null>(null);
+
+export function useSaveAttendanceSetup() {
+  const save = useContext(SaveAttendanceContext);
+  if (!save) throw new Error("Attendance setup requires a profile provider");
+  return save;
+}
 
 export function useSaveOrganizationSetup() {
   const save = useContext(SaveSetupContext);
@@ -56,8 +63,11 @@ export function OverviewProfileProvider({ children }: { children: ReactNode }) {
         } else {
           const account = session.profile;
           setProfile((current) => current.status === "loaded" && current.account.organization.id === account.organization.id
-            && current.account.organization.workScheduleVersion > account.organization.workScheduleVersion
-            ? { status: "loaded", account: { ...account, organization: { ...account.organization, workScheduleVersion: current.account.organization.workScheduleVersion } } }
+            ? { status: "loaded", account: { ...account, organization: {
+              ...account.organization,
+              workScheduleVersion: Math.max(current.account.organization.workScheduleVersion, account.organization.workScheduleVersion),
+              attendanceSetupCompleted: current.account.organization.attendanceSetupCompleted || account.organization.attendanceSetupCompleted,
+            } } }
             : { status: "loaded", account });
         }
       } catch {
@@ -95,10 +105,19 @@ export function OverviewProfileProvider({ children }: { children: ReactNode }) {
       : current);
   }, []);
 
+  async function saveAttendance(organizationId: string, version: number) {
+    await saveAttendanceSetup(organizationId, version);
+    setProfile((current) => current.status === "loaded" && current.account.organization.id === organizationId
+      ? { status: "loaded", account: { ...current.account, organization: { ...current.account.organization, attendanceSetupCompleted: true } } }
+      : current);
+  }
+
   return (
     <ProfileContext.Provider value={profile}>
       <SaveSetupContext.Provider value={saveSetup}>
-        <ScheduleProgressContext.Provider value={updateScheduleProgress}>{children}</ScheduleProgressContext.Provider>
+        <ScheduleProgressContext.Provider value={updateScheduleProgress}>
+          <SaveAttendanceContext.Provider value={saveAttendance}>{children}</SaveAttendanceContext.Provider>
+        </ScheduleProgressContext.Provider>
       </SaveSetupContext.Provider>
     </ProfileContext.Provider>
   );

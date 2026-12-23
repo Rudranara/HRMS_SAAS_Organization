@@ -9,7 +9,7 @@ export type Profile = {
   firstName: string | null;
   lastName: string | null;
   email: string;
-  organization: { id: string; name: string; industry: string | null; country: string | null; timeZone: string | null; currency: string | null; departmentReviewVersion: number; departmentsReviewed: boolean; designationReviewVersion: number; employmentTypeReviewVersion: number; setupStatus: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETE"; workScheduleVersion: number };
+  organization: { id: string; name: string; industry: string | null; country: string | null; timeZone: string | null; currency: string | null; departmentReviewVersion: number; departmentsReviewed: boolean; designationReviewVersion: number; employmentTypeReviewVersion: number; setupStatus: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETE"; workScheduleVersion: number; attendanceSetupCompleted: boolean };
 };
 
 type WorkScheduleSnapshot = { organizationId: string; version: number; schedules: Schedule[] | null };
@@ -123,6 +123,18 @@ async function requestWorkspaceResource(path: string, init: RequestInit) {
   let response = await request();
   if (response.status === 401 && await renewSession(apiUrl)) response = await request();
   return response;
+}
+
+export async function saveAttendanceSetup(organizationId: string, version: number) {
+  const response = await requestWorkspaceResource("attendance-setup", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ organizationId, version }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || result?.data?.organizationId !== organizationId || result.data.attendanceSetupCompleted !== true) {
+    throw new Error(!response.ok && response.status < 500 && typeof result?.message === "string"
+      ? result.message : "Couldn’t save attendance setup. Please try again.");
+  }
 }
 
 export async function signOutAccount() {

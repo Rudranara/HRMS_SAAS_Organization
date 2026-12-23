@@ -44,7 +44,7 @@ export type WorkspaceContent = {
 };
 
 export function WorkspaceShell({ section, children }: {
-  section: "overview" | "organization-setup" | "work-schedules";
+  section: "overview" | "organization-setup" | "work-schedules" | "attendance-setup";
   children: (content: WorkspaceContent) => ReactNode;
 }) {
   const { organization } = useOverviewProfile();
@@ -108,11 +108,11 @@ export function WorkspaceShell({ section, children }: {
           <div className="min-w-0 flex-1 lg:flex-none lg:w-60 lg:px-4"><Brand organization={organization?.name} /></div>
           <div className="hidden items-center gap-2 text-[13px] text-[#565656] lg:flex lg:pl-3">
             Workspace <WorkspaceIcon name="right" className="size-3" />
-            {section === "work-schedules" ? (
+            {section === "work-schedules" || section === "attendance-setup" ? (
               <>
                 <Link href="/overview" className={`rounded-sm hover:underline ${focusClass}`}>Getting started</Link>
                 <WorkspaceIcon name="right" className="size-3" />
-                <span aria-current="page" className="text-[#242424]">Work schedule setup</span>
+                <span aria-current="page" className="text-[#242424]">{section === "work-schedules" ? "Work schedule setup" : "Attendance setup"}</span>
               </>
             ) : <span className="text-[#242424]">Getting started</span>}
           </div>

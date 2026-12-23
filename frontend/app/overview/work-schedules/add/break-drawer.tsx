@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { focusClass } from "@/components/account-ui";
 import { WorkspaceIcon } from "../../workspace-icon";
-import { breakError, breakRecordingOptions, breakRules, formatDuration, formatTime, hasWorkingHours, minutes, scheduleBreaks, shiftForDay, type BreakRules, type Schedule, type ScheduleBreak } from "../schedule-storage";
+import { breakError, breakRecordingOptions, breakRules, formatDuration, hasWorkingHours, minutes, scheduleBreaks, shiftForDay, type BreakRules, type Schedule, type ScheduleBreak } from "../schedule-storage";
 import { BreakAdvancedSettings } from "./break-advanced-settings";
-import { TimeInput } from "./time-input";
+import { DescriptiveSelect } from "./descriptive-select";
+import { formatTimeInputValue, TimeInput } from "./time-input";
 
 const section = "space-y-3 rounded-lg border border-[#ededed] bg-white p-3";
 const field = `block min-h-[34px] w-full rounded-md border border-[#a3a3a3] bg-white px-3 py-1.5 leading-5 ${focusClass}`;
@@ -15,6 +16,14 @@ const button = `inline-flex min-h-8 cursor-pointer items-center justify-center r
 
 function clockValue(total: number) {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function hasCustomBreakRules(rules: BreakRules) {
+  return rules.requirement !== "mandatory" || rules.frequency !== "once"
+    || rules.split || rules.limitDuration || rules.days !== undefined
+    || rules.recording !== "employee" || !rules.corrections
+    || !rules.flagMissed || rules.flagExtended
+    || rules.remindStart || rules.remindEnd || rules.notifyManagers;
 }
 
 export function BreakDrawer({ item, schedule, onClose, onSave }: {
@@ -34,6 +43,13 @@ export function BreakDrawer({ item, schedule, onClose, onSave }: {
   const existing = scheduleBreaks(schedule);
   const editing = existing.some(({ id }) => id === item.id);
   const clockTime = !schedule.flexible;
+  const timingOptions = [
+    { value: "flexible", label: "Flexible", description: "Take a break at any time during the shift." },
+    { value: "fixed", label: "Fixed", description: "Take a break at a specified time." },
+    { value: "window", label: "Time window", disabled: !clockTime,
+      description: clockTime ? "Take a break within a specified time range." : "Requires a schedule with fixed shift times." },
+    { value: "threshold", label: "Conditional", description: "Take a break after a specified period of work." },
+  ] as const;
   const referenceDay = schedule.days.find((day) => rules.days?.includes(day) ?? true);
   const shiftStart = minutes(referenceDay ? shiftForDay(schedule, referenceDay).start : schedule.start);
   const [start, setStart] = useState(() => {
@@ -44,14 +60,19 @@ export function BreakDrawer({ item, schedule, onClose, onSave }: {
   });
   const [duration, setDuration] = useState(String(item.duration));
   const [threshold, setThreshold] = useState(item.timing === "threshold" ? String(item.offset) : "");
-  const [timeWindow, setTimeWindow] = useState(() => item.window ?? { start: "", end: "" });
+  const [windowStart, setWindowStart] = useState(item.window?.start ?? "");
+  const [windowEndOverride, setWindowEndOverride] = useState(item.window?.end);
+  const durationMinutes = Number(duration);
+  const validDuration = Number.isInteger(durationMinutes) && durationMinutes > 0 && durationMinutes <= 1439;
+  const suggestedWindowEnd = minutes(windowStart) + durationMinutes;
+  const windowEnd = windowEndOverride ?? (validDuration && suggestedWindowEnd < 1440 ? clockValue(suggestedWindowEnd) : "");
   const scheduledStart = timing === "fixed" && clockTime && Boolean(start);
-  const end = (clockTime ? minutes(start) : Number(start)) + Number(duration);
-  const validEnd = Boolean(start) && Number.isFinite(end) && Number.isInteger(Number(duration))
-    && Number(duration) > 0 && Number(duration) <= 1439;
-  const endLabel = clockTime
-    ? `Ends at ${formatTime(clockValue(end % 1440))}${end >= 1440 ? " the next day" : ""}`
-    : `Ends ${formatDuration(end)} after shift starts`;
+  const end = (clockTime ? minutes(start) : Number(start)) + durationMinutes;
+  const validEnd = Boolean(start) && Number.isFinite(end) && validDuration;
+  const endLabel = !validEnd ? "Enter a start time and duration to see when the break ends."
+    : clockTime
+      ? `Ends at ${formatTimeInputValue(clockValue(end % 1440))}${end >= 1440 ? " the next day" : ""}`
+      : `Ends ${formatDuration(end)} after shift starts`;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
@@ -84,7 +105,7 @@ export function BreakDrawer({ item, schedule, onClose, onSave }: {
     if (timing === "threshold") offset = Number(threshold);
     const recording = breakRecordingOptions(rules, scheduledStart).values;
     const remindStart = timing !== "flexible" && rules.remindStart;
-    const updated = { ...item, name, offset, startTime, window: timing === "window" ? timeWindow : undefined, duration: Number(duration), paid, timing,
+    const updated = { ...item, name, offset, startTime, window: timing === "window" ? { start: windowStart, end: windowEnd } : undefined, duration: durationMinutes, paid, timing,
       rules: { ...rules, days, frequency: timing === "fixed" ? "once" as const : rules.frequency,
         ...recording, remindStart,
         remindStartMinutes: remindStart ? rules.remindStartMinutes : undefined,
@@ -120,7 +141,7 @@ export function BreakDrawer({ item, schedule, onClose, onSave }: {
           <section aria-labelledby="break-details" className={section}>
             <h3 id="break-details" className="text-sm font-medium">Break details</h3>
             <label className="block space-y-1"><span>Break name</span>
-              <input name="name" placeholder="Lunch break" required maxLength={100} defaultValue={item.name} className={field} />
+              <input name="name" required maxLength={100} defaultValue={item.name} className={field} />
             </label>
             <MinutesField id="break-duration" label="Duration" unit="minutes" value={duration} onChange={setDuration} />
             <fieldset aria-describedby="break-compensation-hint" className="space-y-1">
@@ -134,40 +155,27 @@ export function BreakDrawer({ item, schedule, onClose, onSave }: {
           </section>
           <section aria-labelledby="break-timing" className={section}>
             <h3 id="break-timing" className="text-sm font-medium">Break timing</h3>
-            <div className="space-y-1"><label htmlFor="break-timing-type" className="block">Timing type</label>
-              <select id="break-timing-type" value={timing} onChange={(event) => setTiming(event.target.value as NonNullable<ScheduleBreak["timing"]>)}
-                aria-describedby="break-timing-hint" className={field}>
-                <option value="flexible">Flexible</option>
-                <option value="fixed">Fixed</option>
-                <option value="window" disabled={Boolean(schedule.flexible)}>Time window</option>
-                <option value="threshold">Conditional</option>
-              </select>
-              <span id="break-timing-hint" className={`block ${hint}`}>{timing === "flexible" ? "Employees can take this break at any time during their shift."
-                : timing === "fixed" ? "Take a break at a specified time."
-                  : timing === "window" ? "Take a break within a specified time range." : "Take a break after a specified period of work."}</span>
-            </div>
+            <DescriptiveSelect label="Timing type" options={timingOptions} value={timing} onChange={setTiming} />
             {timing === "fixed" && <div className="space-y-1">
               <label htmlFor="break-start" className="block">{clockTime ? "Start time" : "Start time (minutes after shift starts)"}</label>
               {clockTime ? <TimeInput id="break-start" label="Start time" required value={start} onChange={setStart} describedBy="break-end" />
                 : <input id="break-start" type="number" min={0} max={1439} step={1} required className={field}
                   value={start} onChange={(event) => setStart(event.target.value)} aria-describedby="break-end" />}
-              <p id="break-end" className={hint} aria-live="polite">{validEnd ? endLabel : "Enter a start time and duration to see when the break ends."}</p>
+              <p id="break-end" className={hint} aria-live="polite">{endLabel}</p>
             </div>}
             {timing === "window" && <div className="grid grid-cols-2 gap-2.5">
               <div className="min-w-0 space-y-1"><label htmlFor="break-window-start" className="block">Window starts</label>
-                <TimeInput id="break-window-start" label="Window starts" value={timeWindow.start} required
-                  onChange={(start) => setTimeWindow({ ...timeWindow, start })} />
+                <TimeInput id="break-window-start" label="Window starts" value={windowStart} required onChange={setWindowStart} />
               </div>
               <div className="min-w-0 space-y-1"><label htmlFor="break-window-end" className="block">Window ends</label>
-                <TimeInput id="break-window-end" label="Window ends" value={timeWindow.end} required
-                  onChange={(end) => setTimeWindow({ ...timeWindow, end })} />
+                <TimeInput id="break-window-end" label="Window ends" value={windowEnd} required onChange={setWindowEndOverride} />
               </div>
             </div>}
             {timing === "threshold" && <MinutesField id="break-threshold" label="Available after" unit="minutes worked"
               value={threshold} onChange={setThreshold} />}
           </section>
           <BreakAdvancedSettings rules={rules} timing={timing} duration={Number(duration)} workingDays={schedule.days} scheduledStart={scheduledStart}
-            defaultOpen={editing} onChange={updateRules} />
+            defaultOpen={editing && hasCustomBreakRules(breakRules(item))} onChange={updateRules} />
         </div>
         {error && <p role="alert" className="shrink-0 border-t border-[#ededed] bg-white px-4 pt-2 text-red-700">{error}</p>}
         <footer className="flex shrink-0 justify-end gap-2 border-t border-[#ededed] bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
